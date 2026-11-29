@@ -39,6 +39,10 @@ import {
   getDeletedAccountsSnapshot
 } from './serverSecurity';
 import {
+  attachClassroomWebSocketServer,
+  getClassroomIceServers
+} from './serverClassroomSync';
+import {
   upsertServerUser,
   applyAdminUpdateToServerUser,
   recordEmailOtpChallenge,
@@ -53,7 +57,9 @@ import {
   normalizeRoleFamily,
   hashEmailSha256,
   purgeSampleUsersFromDirectory,
-  isPlaceholderEmail
+  isPlaceholderEmail,
+  hydrateDirectoryUsersFromFirestore,
+  syncDirectoryUserToFirestore
 } from './serverUserDirectory';
 import {
   getStudentTierPricing,
@@ -76,18 +82,34 @@ import {
   getAiCoachQuotaStore,
   saveAiCoachQuotaStore,
   clearAiCoachQuotaStore,
-  verifyFirebaseBearerToken
+  verifyFirebaseBearerToken,
+  hydrateStudentLedgerFromFirestore,
+  syncStudentLedgerToFirestore,
+  hydrateWalletLedgerFromFirestore,
+  syncWalletLedgerToFirestore,
+  hydrateAiCoachQuotaFromFirestore,
+  syncAiCoachQuotaToFirestore,
+  syncSchoolSubscriptionToFirestore
 } from './serverLedger';
 import {
   ensureStarterMockExamsSeeded,
   getOrAdvanceWeeklyTournament,
   getTournamentRegistration,
+  getTournamentRegistrationPersistent,
   recordTournamentRegistration,
   submitTournamentScore,
   updateTournamentPrizesByAdmin,
   archiveTournamentPaperToMockBank,
   WEEKLY_TOURNAMENT_ENTRY_FEE_NAIRA
 } from './serverAspirantExams';
+import {
+  extractFirebaseBearerToken,
+  fsRestGetDoc,
+  fsRestSetDoc,
+  fsRestListDocs,
+  fsRestDeleteDoc,
+  fsRestQueryEqual
+} from './serverFirestoreRest';
 
 dotenv.config();
 
@@ -427,58 +449,74 @@ async function resolveAiCoachEntitlement(params: {
   };
 }
 
-async function getAiCoachUsageCount(studentId: string, dateWat: string): Promise<{ count: number; lastPromptAtMs: number }> {
+async function getAiCoachUsageCount(
+  studentId: string,
+  dateWat: string,
+  idToken?: string | null
+): Promise<{ count: number; lastPromptAtMs: number }> {
   const safeStudentId = sanitizeUsageKey(studentId);
   const usageId = `${safeStudentId}_${dateWat}`;
-  const diskEntry = aiCoachQuotaStore[usageId];
-
+  const hydrated = await hydrateAiCoachQuotaFromFirestore(usageId, idToken);
+  if (hydrated) {
+    return { count: hydrated.count || 0, lastPromptAtMs: hydrated.lastPromptAtMs || 0 };
+  }
+  const cacheEntry = aiCoachQuotaStore[usageId];
   try {
     const snap = await getDoc(doc(serverDb, 'aiCoachUsage', usageId));
     if (snap.exists()) {
       const data = snap.data() || {};
       const dbCount = Number(data.count || 0);
       const dbLastMs = data.lastPromptAt ? Date.parse(String(data.lastPromptAt)) || 0 : 0;
-      const bestCount = Math.max(dbCount, diskEntry?.count || 0);
-      const bestLastMs = Math.max(dbLastMs, diskEntry?.lastPromptAtMs || 0);
+      const bestCount = Math.max(dbCount, cacheEntry?.count || 0);
+      const bestLastMs = Math.max(dbLastMs, cacheEntry?.lastPromptAtMs || 0);
       return { count: bestCount, lastPromptAtMs: bestLastMs };
     }
   } catch {
-    // Fallback to durable disk store seamlessly
+    // Fallback to in-memory warm cache
   }
-
-  return { count: diskEntry?.count || 0, lastPromptAtMs: diskEntry?.lastPromptAtMs || 0 };
+  return { count: cacheEntry?.count || 0, lastPromptAtMs: cacheEntry?.lastPromptAtMs || 0 };
 }
 
-async function incrementAiCoachUsage(studentId: string, dateWat: string, planType: 'addon' | 'elite', dailyLimit: number): Promise<number> {
+async function incrementAiCoachUsage(
+  studentId: string,
+  dateWat: string,
+  planType: 'addon' | 'elite',
+  dailyLimit: number,
+  idToken?: string | null
+): Promise<number> {
   const safeStudentId = sanitizeUsageKey(studentId);
   const usageId = `${safeStudentId}_${dateWat}`;
-  const prev = await getAiCoachUsageCount(safeStudentId, dateWat);
+  const prev = await getAiCoachUsageCount(safeStudentId, dateWat, idToken);
   const nextCount = prev.count + 1;
   const nowIso = new Date().toISOString();
   const nowMs = Date.now();
 
-  aiCoachQuotaStore[usageId] = {
+  const entry = {
     count: nextCount,
     lastPromptAtMs: nowMs,
     planType,
     dateWat,
     studentId: safeStudentId,
   };
+  aiCoachQuotaStore[usageId] = entry;
   saveAiCoachQuotaStore();
 
-  try {
-    await setDoc(doc(serverDb, 'aiCoachUsage', usageId), {
-      id: usageId,
-      studentId: safeStudentId,
-      dateWat,
-      planType,
-      count: nextCount,
-      dailyLimit,
-      lastPromptAt: nowIso,
-      updatedAt: nowIso,
-    }, { merge: true });
-  } catch {
-    // Locked Firestore writes handled silently; disk store preserves authoritative count
+  const syncedViaRest = await syncAiCoachQuotaToFirestore(usageId, entry, idToken);
+  if (!syncedViaRest) {
+    try {
+      await setDoc(doc(serverDb, 'aiCoachUsage', usageId), {
+        id: usageId,
+        studentId: safeStudentId,
+        dateWat,
+        planType,
+        count: nextCount,
+        dailyLimit,
+        lastPromptAt: nowIso,
+        updatedAt: nowIso,
+      }, { merge: true });
+    } catch {
+      // Non-fatal fallback
+    }
   }
 
   return nextCount;
@@ -534,7 +572,8 @@ app.get('/api/ai/study-coach/quota', async (req, res) => {
       });
     }
 
-    const usage = await getAiCoachUsageCount(policy.resolvedStudentId || studentId, dateWat);
+    const reqIdToken = extractFirebaseBearerToken(req);
+    const usage = await getAiCoachUsageCount(policy.resolvedStudentId || studentId, dateWat, reqIdToken);
     const remainingToday = Math.max(0, policy.dailyLimit - usage.count);
 
     return res.json({
@@ -612,8 +651,9 @@ const handleStudyCoachRequest = async (req: express.Request, res: express.Respon
       });
     }
 
+    const coachIdToken = extractFirebaseBearerToken(req);
     if (!policy.isAdminBypass) {
-      const usage = await getAiCoachUsageCount(effectiveStudentId, dateWat);
+      const usage = await getAiCoachUsageCount(effectiveStudentId, dateWat, coachIdToken);
       const nowMs = Date.now();
       if (usage.lastPromptAtMs > 0 && nowMs - usage.lastPromptAtMs < AI_COACH_COOLDOWN_MS) {
         return res.status(429).json({
@@ -725,7 +765,8 @@ Strict Pedagogical Guidelines:
       effectiveStudentId,
       dateWat,
       policy.planType === 'elite' ? 'elite' : 'addon',
-      policy.dailyLimit
+      policy.dailyLimit,
+      coachIdToken
     );
 
     return res.json({
@@ -1724,7 +1765,7 @@ app.post('/api/send-verification-code', async (req, res) => {
     }
 
     const cleanCode = String(code).trim();
-    recordEmailOtpChallenge(trimmedEmail, cleanCode, 'signup');
+    const challengeToken = recordEmailOtpChallenge(trimmedEmail, cleanCode, 'signup');
 
     const result = await dispatchOtpEmail({
       email: trimmedEmail,
@@ -1745,6 +1786,7 @@ app.post('/api/send-verification-code', async (req, res) => {
     return res.json({
       success: true,
       delivered: true,
+      challengeToken,
       provider: result.provider,
       deliveredTo: result.deliveredTo,
       ...(result.messageId ? { messageId: result.messageId } : {}),
@@ -1766,7 +1808,7 @@ app.post('/api/send-verification-code', async (req, res) => {
 // LIVE STUDENT & SCHOOL LINKING CODE SERVICE
 // ==========================================
 
-const LINKING_STORE_PATH = '/tmp/sc-linking-store.json';
+// Stateless in-memory warm cache backed by Cloud Firestore (zero local disk JSON files)
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // Excludes 0/O and 1/I/L for human readability
 
 interface StudentLinkRegistryRecord {
@@ -1824,26 +1866,33 @@ interface LinkingStoreState {
   enrollments: Record<string, SchoolEnrollmentRecord>;
 }
 
-function loadLinkingStore(): LinkingStoreState {
-  try {
-    if (fs.existsSync(LINKING_STORE_PATH)) {
-      const raw = JSON.parse(fs.readFileSync(LINKING_STORE_PATH, 'utf8'));
-      return {
-        studentLinks: raw.studentLinks || {},
-        schools: raw.schools || {},
-        enrollments: raw.enrollments || {}
-      };
-    }
-  } catch {}
-  return { studentLinks: {}, schools: {}, enrollments: {} };
-}
-
-const linkingMemoryStore: LinkingStoreState = loadLinkingStore();
+const linkingMemoryStore: LinkingStoreState = {
+  studentLinks: {},
+  schools: {},
+  enrollments: {}
+};
 
 function saveLinkingStore() {
+  // Stateless runtime: Cloud Firestore is the durable store (no local disk JSON writes).
+}
+
+async function persistLinkingDocToFirestore(
+  collectionName: 'studentLinkRegistry' | 'schoolRegistry' | 'schoolEnrollments',
+  docId: string,
+  payload: Record<string, any>,
+  idToken?: string | null
+): Promise<void> {
+  if (idToken) {
+    const ok = await fsRestSetDoc(collectionName, docId, payload, idToken, { merge: true }).catch(() => false);
+    if (ok) return;
+  }
   try {
-    fs.writeFileSync(LINKING_STORE_PATH, JSON.stringify(linkingMemoryStore), 'utf8');
-  } catch {}
+    await setDoc(doc(serverDb, collectionName, docId), payload, { merge: true });
+  } catch (err) {
+    if (!isExpectedServerFirestoreLock(err)) {
+      console.warn(`Could not persist ${collectionName}/${docId} to Firestore:`, err);
+    }
+  }
 }
 
 function normalizeRegistryCode(raw: unknown): string {
@@ -2069,6 +2118,7 @@ async function upsertSchoolEnrollmentRecord(params: {
   uniformVerified?: boolean;
   completedNotesCount?: number;
   verifiedMinutes?: number;
+  idToken?: string | null;
 }): Promise<SchoolEnrollmentRecord> {
   const cleanSchoolCode = normalizeRegistryCode(params.schoolCode);
   const cleanStudentId = sanitizeDocId(params.studentId, 'stu');
@@ -2119,15 +2169,7 @@ async function upsertSchoolEnrollmentRecord(params: {
   };
 
   linkingMemoryStore.enrollments[enrollmentId] = record;
-  saveLinkingStore();
-
-  try {
-    await setDoc(doc(serverDb, 'schoolEnrollments', enrollmentId), record);
-  } catch (err) {
-    if (!isExpectedServerFirestoreLock(err)) {
-      console.warn('Could not persist schoolEnrollment to Firestore:', err);
-    }
-  }
+  await persistLinkingDocToFirestore('schoolEnrollments', enrollmentId, record, params.idToken);
 
   return record;
 }
@@ -2192,15 +2234,7 @@ app.post('/api/students/link-code/issue', async (req, res) => {
     };
 
     linkingMemoryStore.studentLinks[code] = record;
-    saveLinkingStore();
-
-    try {
-      await setDoc(doc(serverDb, 'studentLinkRegistry', code), record);
-    } catch (err) {
-      if (!isExpectedServerFirestoreLock(err)) {
-        console.warn('Could not persist studentLinkRegistry record to Firestore:', err);
-      }
-    }
+    await persistLinkingDocToFirestore('studentLinkRegistry', code, record, extractFirebaseBearerToken(req));
 
     return res.json({
       success: true,
@@ -2290,16 +2324,9 @@ app.post('/api/students/link-code/sync', async (req, res) => {
       updatedAt: nowIso
     };
 
+    const syncIdToken = extractFirebaseBearerToken(req);
     linkingMemoryStore.studentLinks[code] = linkRecord;
-    saveLinkingStore();
-
-    try {
-      await setDoc(doc(serverDb, 'studentLinkRegistry', code), linkRecord);
-    } catch (err) {
-      if (!isExpectedServerFirestoreLock(err)) {
-        console.warn('Could not sync studentLinkRegistry to Firestore:', err);
-      }
-    }
+    await persistLinkingDocToFirestore('studentLinkRegistry', code, linkRecord, syncIdToken);
 
     if (cleanSchoolCode) {
       const school = await resolveSchoolByCode(cleanSchoolCode);
@@ -2318,7 +2345,8 @@ app.post('/api/students/link-code/sync', async (req, res) => {
           subscribedUntil,
           uniformVerified,
           completedNotesCount,
-          verifiedMinutes
+          verifiedMinutes,
+          idToken: syncIdToken
         });
       }
     }
@@ -2508,15 +2536,7 @@ app.post('/api/schools/code/issue', async (req, res) => {
     };
 
     linkingMemoryStore.schools[schoolCode] = record;
-    saveLinkingStore();
-
-    try {
-      await setDoc(doc(serverDb, 'schoolRegistry', schoolCode), record);
-    } catch (err) {
-      if (!isExpectedServerFirestoreLock(err)) {
-        console.warn('Could not persist schoolRegistry record to Firestore:', err);
-      }
-    }
+    await persistLinkingDocToFirestore('schoolRegistry', schoolCode, record, extractFirebaseBearerToken(req));
 
     return res.json({
       success: true,
@@ -2744,8 +2764,7 @@ app.get('/api/schools/:schoolCode/roster', async (req, res) => {
 // GROWTH PARTNER & LIFETIME REVENUE SHARE API
 // ==========================================
 
-const REFERRAL_STORE_PATH = '/tmp/sc-referral-store.json';
-
+// Stateless in-memory warm cache backed by Cloud Firestore (zero local disk JSON files)
 interface LocalReferralBinding {
   studentId: string;
   partnerId: string;
@@ -2782,28 +2801,16 @@ interface ReferralStoreState {
   transactions: any[];
 }
 
-function loadReferralStore(): ReferralStoreState {
-  try {
-    if (fs.existsSync(REFERRAL_STORE_PATH)) {
-      const raw = JSON.parse(fs.readFileSync(REFERRAL_STORE_PATH, 'utf8'));
-      return {
-        partners: raw.partners || {},
-        bindings: raw.bindings || {},
-        aspirantPaidHistory: raw.aspirantPaidHistory || {},
-        rewards: Array.isArray(raw.rewards) ? raw.rewards : [],
-        transactions: Array.isArray(raw.transactions) ? raw.transactions : []
-      };
-    }
-  } catch {}
-  return { partners: {}, bindings: {}, aspirantPaidHistory: {}, rewards: [], transactions: [] };
-}
-
-const referralMemoryStore: ReferralStoreState = loadReferralStore();
+const referralMemoryStore: ReferralStoreState = {
+  partners: {},
+  bindings: {},
+  aspirantPaidHistory: {},
+  rewards: [],
+  transactions: []
+};
 
 function saveReferralStore() {
-  try {
-    fs.writeFileSync(REFERRAL_STORE_PATH, JSON.stringify(referralMemoryStore), 'utf8');
-  } catch {}
+  // Stateless runtime: Cloud Firestore is the durable store (no local disk JSON writes).
 }
 
 async function resolveActivePartnerByCode(codeRaw: string): Promise<{
@@ -4135,51 +4142,16 @@ app.post('/api/partners/withdraw', async (req, res) => {
 });
 
 // ==========================================
-// PAYSTACK PAYMENT & VERIFICATION GATEWAY
+// PAYSTACK PAYMENT & VERIFICATION GATEWAY (ENV-VAR-ONLY SECRETS)
 // ==========================================
+// Live Paystack secret keys are NEVER written to local server disk or Firestore.
+// Configure PAYSTACK_PUBLIC_KEY (pk_live_...) and PAYSTACK_SECRET_KEY (sk_live_...)
+// in Render Environment Variables for permanent persistence across deploys & restarts.
 
-const PAYSTACK_RUNTIME_CONFIG_FILE = path.resolve(__dirname, '.paystack-runtime-config.json');
-
-function loadPersistedPaystackConfig(): { publicKey: string; secretKey: string } {
-  try {
-    if (fs.existsSync(PAYSTACK_RUNTIME_CONFIG_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(PAYSTACK_RUNTIME_CONFIG_FILE, 'utf8'));
-      return {
-        publicKey: typeof parsed?.publicKey === 'string' ? parsed.publicKey.trim() : '',
-        secretKey: typeof parsed?.secretKey === 'string' ? parsed.secretKey.trim() : '',
-      };
-    }
-  } catch {
-    // Ignore corrupt runtime config
-  }
-  return { publicKey: '', secretKey: '' };
-}
-
-function savePersistedPaystackConfig(publicKey: string, secretKey: string): void {
-  try {
-    fs.writeFileSync(
-      PAYSTACK_RUNTIME_CONFIG_FILE,
-      JSON.stringify(
-        {
-          publicKey,
-          secretKey,
-          updatedAt: new Date().toISOString(),
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-  } catch (err) {
-    console.warn('[Paystack] Unable to persist runtime config to disk:', err);
-  }
-}
-
-const persistedPaystack = loadPersistedPaystackConfig();
 let runtimePaystackPublicKey =
-  (process.env.VITE_PAYSTACK_PUBLIC_KEY || process.env.PAYSTACK_PUBLIC_KEY || persistedPaystack.publicKey || '').trim();
+  (process.env.VITE_PAYSTACK_PUBLIC_KEY || process.env.PAYSTACK_PUBLIC_KEY || '').trim();
 let runtimePaystackSecretKey =
-  (process.env.PAYSTACK_SECRET_KEY || persistedPaystack.secretKey || '').trim();
+  (process.env.PAYSTACK_SECRET_KEY || '').trim();
 
 // 1. Get Paystack Public Config (Live Keys Only)
 app.get('/api/paystack/config', (_req, res) => {
@@ -4189,6 +4161,9 @@ app.get('/api/paystack/config', (_req, res) => {
   const isTest = pubKey.startsWith('pk_test_');
   const hasLiveSecret = secretKey.startsWith('sk_live_');
   const liveConfigured = isLive && hasLiveSecret;
+  const persistedInEnv =
+    (process.env.VITE_PAYSTACK_PUBLIC_KEY || process.env.PAYSTACK_PUBLIC_KEY || '').trim().startsWith('pk_live_') &&
+    (process.env.PAYSTACK_SECRET_KEY || '').trim().startsWith('sk_live_');
 
   res.json({
     publicKey: isLive ? pubKey : '',
@@ -4196,18 +4171,21 @@ app.get('/api/paystack/config', (_req, res) => {
     isTest,
     hasSecretKey: hasLiveSecret,
     liveConfigured,
+    persistedInEnv,
     mode: liveConfigured ? 'live' : isTest || secretKey.startsWith('sk_test_') ? 'test_blocked' : 'unconfigured',
   });
 });
 
-// 2. Save / Update Paystack Live Keys (Admin Only: wowrealities@gmail.com, martorefe@gmail.com)
+// 2. Apply Paystack Live Keys in Memory for Current Session (Verified Super Admin Only; Permanent Persistence via Render Env Vars)
 app.post('/api/paystack/save-keys', async (req, res) => {
-  const { publicKey, secretKey, adminEmail } = req.body;
-  const authorizedAdmins = ['martorefe@gmail.com', 'wowrealities@gmail.com'];
-
-  if (!adminEmail || !authorizedAdmins.includes(String(adminEmail).toLowerCase().trim())) {
-    await securityService.logUnauthorizedProbe(req, '/api/paystack/save-keys', adminEmail);
-    return res.status(403).json({ success: false, error: 'Unauthorized: Admin privileges required to update payment gateway keys.' });
+  const { publicKey, secretKey, adminEmail } = req.body || {};
+  const authCheck = await verifySuperAdminRequest(req);
+  if (!authCheck.ok) {
+    await securityService.logUnauthorizedProbe(req, '/api/paystack/save-keys', String(adminEmail || authCheck.email || 'anonymous'));
+    return res.status(403).json({
+      success: false,
+      error: authCheck.error || 'Unauthorized: Verified Super Admin session required to update payment gateway keys.'
+    });
   }
 
   const nextPub = publicKey !== undefined ? String(publicKey).trim() : runtimePaystackPublicKey;
@@ -4234,16 +4212,15 @@ app.post('/api/paystack/save-keys', async (req, res) => {
     runtimePaystackSecretKey = nextSec;
   }
 
-  savePersistedPaystackConfig(runtimePaystackPublicKey, runtimePaystackSecretKey);
-
   const liveConfigured =
     runtimePaystackPublicKey.startsWith('pk_live_') && runtimePaystackSecretKey.startsWith('sk_live_');
 
   return res.json({
     success: true,
+    ephemeralSessionOnly: true,
     message: liveConfigured
-      ? 'Paystack Live gateway keys verified, persisted, and active.'
-      : 'Paystack live key saved. Both pk_live_ and sk_live_ must be configured to process live payments.',
+      ? 'Paystack Live keys applied for this running server instance. For permanent persistence across Render restarts, set PAYSTACK_PUBLIC_KEY and PAYSTACK_SECRET_KEY in Render Environment Variables (secret keys are never written to disk or database).'
+      : 'Paystack live key applied in memory. Set both PAYSTACK_PUBLIC_KEY (pk_live_...) and PAYSTACK_SECRET_KEY (sk_live_...) in Render Environment Variables for permanent live payments.',
     publicKey: runtimePaystackPublicKey.startsWith('pk_live_') ? runtimePaystackPublicKey : '',
     hasSecretKey: runtimePaystackSecretKey.startsWith('sk_live_'),
     liveConfigured,
@@ -4295,8 +4272,9 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
       });
     }
 
-    // Paystack Reference Replay Attack Prevention
-    const alreadyProcessed = await securityService.isPaystackRefProcessed(String(reference));
+    // Paystack Reference Replay Attack Prevention (backed by Cloud Firestore)
+    const paymentIdToken = extractFirebaseBearerToken(req);
+    const alreadyProcessed = await securityService.isPaystackRefProcessed(String(reference), paymentIdToken);
     if (alreadyProcessed) {
       const ip = extractClientIp(req);
       const fp = extractDeviceFingerprint(req);
@@ -4401,14 +4379,17 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
     paymentChannel = paystackResponseData.channel || 'card';
 
     // Lock reference in idempotency registry before crediting balances or entitlements
-    await securityService.markPaystackRefProcessed({
-      reference: String(reference),
-      amountNaira: Number(amountNaira),
-      purpose: String(purpose),
-      userId: parentId || studentId,
-      ipAddress: extractClientIp(req),
-      processedAt: new Date().toISOString()
-    });
+    await securityService.markPaystackRefProcessed(
+      {
+        reference: String(reference),
+        amountNaira: Number(amountNaira),
+        purpose: String(purpose),
+        userId: parentId || studentId,
+        ipAddress: extractClientIp(req),
+        processedAt: new Date().toISOString()
+      },
+      paymentIdToken
+    );
 
     if (purpose === 'school_direct_subscription') {
       const { adminId, schoolName, schoolCode, plan } = req.body;
@@ -4433,7 +4414,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
         status: 'active'
       };
       getLedgerState().schoolSubscriptions[cleanAdminId] = subRecordPayload;
-      saveAuthoritativeLedger();
+      await syncSchoolSubscriptionToFirestore(cleanAdminId, subRecordPayload, paymentIdToken);
 
       // Update live schoolRegistry accreditation status if schoolCode is present
       const cleanSubSchoolCode = normalizeRegistryCode(schoolCode);
@@ -4563,10 +4544,11 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
         };
       }
       studentEntry.updatedAt = nowSubIso;
-      saveAuthoritativeLedger();
+      await syncStudentLedgerToFirestore(studentEntry, paymentIdToken);
 
       if (planName === 'elite') {
-        creditWalletLedger({
+        await hydrateWalletLedgerFromFirestore(cleanParentId, paymentIdToken);
+        const bonusWallet = creditWalletLedger({
           userId: cleanParentId,
           amountNaira: 16000,
           description: '₦16,000 Pre-paid Tutor Booking Credits (Elite Tier Package)',
@@ -4575,6 +4557,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
           channel: 'tier_benefit',
           type: 'fund',
         });
+        await syncWalletLedgerToFirestore(bonusWallet, bonusWallet.transactions[0], paymentIdToken);
       }
 
       try {
@@ -4697,7 +4680,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
       aspirantEntry.lastSubscribedAt = new Date().toISOString();
       aspirantEntry.lastPaymentReference = reference;
       aspirantEntry.updatedAt = new Date().toISOString();
-      saveAuthoritativeLedger();
+      await syncStudentLedgerToFirestore(aspirantEntry, paymentIdToken);
 
       try {
         await setDoc(
@@ -4752,7 +4735,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
           };
         }
         entry.updatedAt = new Date().toISOString();
-        saveAuthoritativeLedger();
+        await syncStudentLedgerToFirestore(entry, paymentIdToken);
       }
       return res.json({
         success: true,
@@ -4804,7 +4787,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
       }
       ledgerEntry.lastPaymentReference = reference;
       ledgerEntry.updatedAt = new Date().toISOString();
-      saveAuthoritativeLedger();
+      await syncStudentLedgerToFirestore(ledgerEntry, paymentIdToken);
 
       try {
         const studentRef = doc(serverDb, 'students', cleanStudentId);
@@ -4839,6 +4822,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
     }
 
     const cleanParentId = parentId || (email ? email.replace(/[^a-zA-Z0-9_-]/g, '_') : 'parent_default');
+    await hydrateWalletLedgerFromFirestore(cleanParentId, paymentIdToken);
     const walletLedger = creditWalletLedger({
       userId: cleanParentId,
       amountNaira: Number(amountNaira),
@@ -4848,6 +4832,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
       channel: paymentChannel,
       type: 'fund',
     });
+    await syncWalletLedgerToFirestore(walletLedger, walletLedger.transactions[0], paymentIdToken);
 
     const transactionId = `TX_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
@@ -4920,7 +4905,8 @@ app.get('/api/entitlements/me', async (req, res) => {
   if (!verifiedUser) {
     return res.status(401).json({ success: false, error: 'Authentication required to fetch verified entitlements.' });
   }
-  const entry = getOrInitStudentLedger(verifiedUser.uid);
+  const idToken = extractFirebaseBearerToken(req);
+  const entry = await hydrateStudentLedgerFromFirestore(verifiedUser.uid, idToken);
   const schoolSub = getLedgerState().schoolSubscriptions[verifiedUser.uid] || null;
   return res.json({
     success: true,
@@ -4934,7 +4920,8 @@ app.get('/api/wallet/me', async (req, res) => {
   if (!verifiedUser) {
     return res.status(401).json({ success: false, error: 'Authentication required to read escrow wallet ledger.' });
   }
-  const wallet = getOrInitWalletLedger(verifiedUser.uid);
+  const idToken = extractFirebaseBearerToken(req);
+  const wallet = await hydrateWalletLedgerFromFirestore(verifiedUser.uid, idToken);
   return res.json({
     success: true,
     wallet,
@@ -4968,6 +4955,8 @@ app.post('/api/wallet/debit', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Valid debit amountNaira (1 - 500,000) is required.' });
   }
 
+  const idToken = extractFirebaseBearerToken(req);
+  await hydrateWalletLedgerFromFirestore(verifiedUser.uid, idToken);
   const result = debitWalletLedger({
     userId: verifiedUser.uid,
     amountNaira: authoritativeAmount,
@@ -4980,6 +4969,8 @@ app.post('/api/wallet/debit', async (req, res) => {
   if (!result.ok) {
     return res.status(400).json({ success: false, error: result.error, wallet: result.wallet });
   }
+
+  await syncWalletLedgerToFirestore(result.wallet, result.transaction, idToken);
 
   return res.json({
     success: true,
@@ -4999,6 +4990,8 @@ app.post('/api/wallet/refund-escrow', async (req, res) => {
     return res.status(400).json({ success: false, error: 'bookingId is required.' });
   }
 
+  const idToken = extractFirebaseBearerToken(req);
+  await hydrateWalletLedgerFromFirestore(verifiedUser.uid, idToken);
   const result = refundEscrowInWalletLedger({
     userId: verifiedUser.uid,
     bookingId: String(bookingId),
@@ -5008,6 +5001,8 @@ app.post('/api/wallet/refund-escrow', async (req, res) => {
   if (!result.ok) {
     return res.status(400).json({ success: false, error: result.error, wallet: result.wallet });
   }
+
+  await syncWalletLedgerToFirestore(result.wallet, result.wallet.transactions[0], idToken);
 
   return res.json({
     success: true,
@@ -5030,6 +5025,12 @@ app.post('/api/entitlements/unlock-with-wallet', async (req, res) => {
   if (block) {
     return res.status(403).json({ success: false, error: `Wallet blocked: ${block.reason}` });
   }
+
+  const idToken = extractFirebaseBearerToken(req);
+  await Promise.all([
+    hydrateStudentLedgerFromFirestore(verifiedUser.uid, idToken),
+    hydrateWalletLedgerFromFirestore(verifiedUser.uid, idToken),
+  ]);
 
   const { action, plan, addon, subject, referralCode, classLevel } = req.body || {};
   const studentEntry = getOrInitStudentLedger(verifiedUser.uid);
@@ -5095,12 +5096,16 @@ app.post('/api/entitlements/unlock-with-wallet', async (req, res) => {
       };
     }
     studentEntry.updatedAt = nowIso;
-    saveAuthoritativeLedger();
+    const updatedWallet = getOrInitWalletLedger(verifiedUser.uid);
+    await Promise.all([
+      syncStudentLedgerToFirestore(studentEntry, idToken),
+      syncWalletLedgerToFirestore(updatedWallet, updatedWallet.transactions[0], idToken),
+    ]);
 
     return res.json({
       success: true,
       entitlements: studentEntry,
-      wallet: getOrInitWalletLedger(verifiedUser.uid),
+      wallet: updatedWallet,
       reference: verifiedRef,
     });
   }
@@ -5141,7 +5146,10 @@ app.post('/api/entitlements/unlock-with-wallet', async (req, res) => {
     }
     studentEntry.lastPaymentReference = verifiedRef;
     studentEntry.updatedAt = nowIso;
-    saveAuthoritativeLedger();
+    await Promise.all([
+      syncStudentLedgerToFirestore(studentEntry, idToken),
+      syncWalletLedgerToFirestore(debitRes.wallet, debitRes.transaction, idToken),
+    ]);
 
     return res.json({
       success: true,
@@ -5182,7 +5190,10 @@ app.post('/api/entitlements/unlock-with-wallet', async (req, res) => {
       };
     }
     studentEntry.updatedAt = nowIso;
-    saveAuthoritativeLedger();
+    await Promise.all([
+      syncStudentLedgerToFirestore(studentEntry, idToken),
+      syncWalletLedgerToFirestore(debitRes.wallet, debitRes.transaction, idToken),
+    ]);
 
     return res.json({
       success: true,
@@ -5212,7 +5223,8 @@ app.post('/api/students/sync-progress', async (req, res) => {
     qualifyingExams75,
     qualifyingExams80
   } = req.body || {};
-  const studentEntry = getOrInitStudentLedger(verifiedUser.uid);
+  const syncProgressIdToken = extractFirebaseBearerToken(req);
+  const studentEntry = await hydrateStudentLedgerFromFirestore(verifiedUser.uid, syncProgressIdToken);
   const rawDelta = Math.round(Number(deltaXP) || 0);
 
   if (rawDelta > LEDGER_DAILY_XP_CAP) {
@@ -5279,7 +5291,7 @@ app.post('/api/students/sync-progress', async (req, res) => {
   });
   studentEntry.lastStudyDate = todayStr;
   studentEntry.updatedAt = new Date().toISOString();
-  saveAuthoritativeLedger();
+  await syncStudentLedgerToFirestore(studentEntry, syncProgressIdToken);
 
   return res.json({
     success: true,
@@ -5314,16 +5326,18 @@ app.post('/api/admin/set-student-subscription', async (req, res) => {
   entry.subscribedUntil = expiresAt;
   entry.termExpiresAt = expiresAt;
   entry.updatedAt = new Date().toISOString();
-  saveAuthoritativeLedger();
-
-  try {
-    await setDoc(doc(serverDb, 'students', String(studentId)), {
-      isSubscribed: Boolean(isSubscribed),
-      subscriptionPlan: cleanTier,
-      subscriptionTier: cleanTier,
-      subscribedUntil: expiresAt,
-    }, { merge: true });
-  } catch {}
+  const adminIdToken = extractFirebaseBearerToken(req);
+  const syncedViaRest = await syncStudentLedgerToFirestore(entry, adminIdToken);
+  if (!syncedViaRest) {
+    try {
+      await setDoc(doc(serverDb, 'students', String(studentId)), {
+        isSubscribed: Boolean(isSubscribed),
+        subscriptionPlan: cleanTier,
+        subscriptionTier: cleanTier,
+        subscribedUntil: expiresAt,
+      }, { merge: true });
+    } catch {}
+  }
 
   return res.json({ success: true, entitlements: entry });
 });
@@ -7737,10 +7751,9 @@ app.post('/api/git/push', async (req, res) => {
 });
 
 // ==========================================
-// OTA STATE MIRROR & EMAIL DIGEST DISPATCH
+// OTA STATE MIRROR (CLOUD FIRESTORE BACKED) & EMAIL DIGEST DISPATCH
 // ==========================================
 
-const OTA_STATE_FILE = path.resolve(__dirname, '.ota-runtime-state.json');
 const SERVER_OTA_HMAC_SECRET =
   process.env.OTA_SESSION_SECRET ||
   process.env.OTA_ADMIN_SIGNING_SECRET ||
@@ -7950,29 +7963,21 @@ interface ServerOTAState {
   notifications: any[];
 }
 
+// Stateless warm cache backed by Cloud Firestore (otaAppReleases, otaNotifications)
+const serverOtaMemoryCache: ServerOTAState = {
+  appRelease: null,
+  featureFlags: {},
+  notifications: [],
+};
+
 function readServerOTAState(): ServerOTAState {
-  try {
-    if (fs.existsSync(OTA_STATE_FILE)) {
-      const raw = fs.readFileSync(OTA_STATE_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      return {
-        appRelease: parsed.appRelease || null,
-        featureFlags: parsed.featureFlags || {},
-        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-      };
-    }
-  } catch {
-    // Ignore corrupt cache and start clean
-  }
-  return { appRelease: null, featureFlags: {}, notifications: [] };
+  return serverOtaMemoryCache;
 }
 
 function writeServerOTAState(state: ServerOTAState): void {
-  try {
-    fs.writeFileSync(OTA_STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
-  } catch {
-    // Ignore write failure in read-only environments
-  }
+  serverOtaMemoryCache.appRelease = state.appRelease;
+  serverOtaMemoryCache.featureFlags = state.featureFlags || {};
+  serverOtaMemoryCache.notifications = Array.isArray(state.notifications) ? state.notifications : [];
 }
 
 const DEFAULT_SERVER_REG_PAUSE_MSG =
@@ -7980,32 +7985,65 @@ const DEFAULT_SERVER_REG_PAUSE_MSG =
 
 let lastServerOtaSyncMs = 0;
 
-async function getLatestServerOtaRelease(): Promise<Record<string, any> | null> {
+async function hydrateServerOtaFromFirestore(idToken?: string | null, force = false): Promise<ServerOTAState> {
   const state = readServerOTAState();
   const now = Date.now();
-  if (!state.appRelease || now - lastServerOtaSyncMs > 15_000) {
-    lastServerOtaSyncMs = now;
-    try {
+  if (!force && state.appRelease && now - lastServerOtaSyncMs < 15_000) {
+    return state;
+  }
+  lastServerOtaSyncMs = now;
+  try {
+    const [remoteRelease, remoteNotifs] = await Promise.all([
+      fsRestGetDoc<Record<string, any>>('otaAppReleases', 'active_release', idToken).catch(() => null),
+      fsRestListDocs<any>('otaNotifications', idToken, 60).catch(() => [])
+    ]);
+
+    if (remoteRelease) {
+      const remotePublishedMs = new Date(String(remoteRelease?.publishedAt || 0)).getTime() || 0;
+      const localPublishedMs = new Date(String(state.appRelease?.publishedAt || 0)).getTime() || 0;
+      if (!state.appRelease || remotePublishedMs >= localPublishedMs) {
+        state.appRelease = {
+          ...remoteRelease,
+          id: 'active_release',
+        };
+        if (remoteRelease.featureFlags && typeof remoteRelease.featureFlags === 'object') {
+          state.featureFlags = { ...state.featureFlags, ...remoteRelease.featureFlags };
+        }
+      }
+    } else {
       const remoteSnap = await Promise.race([
         getDoc(doc(serverDb, 'otaAppReleases', 'active_release')),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
       ]);
       if (remoteSnap && remoteSnap.exists()) {
-        const remoteRelease = remoteSnap.data() as Record<string, any>;
-        const remotePublishedMs = new Date(String(remoteRelease?.publishedAt || 0)).getTime() || 0;
+        const docData = remoteSnap.data() as Record<string, any>;
+        const remotePublishedMs = new Date(String(docData?.publishedAt || 0)).getTime() || 0;
         const localPublishedMs = new Date(String(state.appRelease?.publishedAt || 0)).getTime() || 0;
         if (!state.appRelease || remotePublishedMs >= localPublishedMs) {
-          state.appRelease = {
-            ...remoteRelease,
-            id: 'active_release'
-          };
-          writeServerOTAState(state);
+          state.appRelease = { ...docData, id: 'active_release' };
+          if (docData.featureFlags && typeof docData.featureFlags === 'object') {
+            state.featureFlags = { ...state.featureFlags, ...docData.featureFlags };
+          }
         }
       }
-    } catch {
-      // Keep local mirror on transient Firestore timeout
     }
+
+    if (remoteNotifs.length > 0) {
+      const map = new Map<string, any>();
+      for (const n of remoteNotifs) if (n?.id) map.set(String(n.id), n);
+      for (const n of state.notifications) if (n?.id && !map.has(String(n.id))) map.set(String(n.id), n);
+      state.notifications = Array.from(map.values())
+        .sort((a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime())
+        .slice(0, 60);
+    }
+  } catch {
+    // Keep warm memory cache on transient Firestore timeout
   }
+  return state;
+}
+
+async function getLatestServerOtaRelease(): Promise<Record<string, any> | null> {
+  const state = await hydrateServerOtaFromFirestore(null, false);
   return state.appRelease;
 }
 
@@ -8038,27 +8076,10 @@ async function checkServerRegistrationPausedForRole(
   return { paused: false, message: '' };
 }
 
-app.get('/api/ota/state', async (_req, res) => {
+app.get('/api/ota/state', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  const state = readServerOTAState();
-
-  try {
-    const remoteSnap = await getDoc(doc(serverDb, 'otaAppReleases', 'active_release'));
-    if (remoteSnap.exists()) {
-      const remoteRelease = remoteSnap.data() as Record<string, any>;
-      const remotePublishedMs = new Date(String(remoteRelease?.publishedAt || 0)).getTime() || 0;
-      const localPublishedMs = new Date(String(state.appRelease?.publishedAt || 0)).getTime() || 0;
-      if (!state.appRelease || remotePublishedMs >= localPublishedMs) {
-        state.appRelease = {
-          ...remoteRelease,
-          id: 'active_release',
-        };
-        writeServerOTAState(state);
-      }
-    }
-  } catch {
-    // Keep server mirror if Firestore edge read times out
-  }
+  const idToken = extractFirebaseBearerToken(req);
+  const state = await hydrateServerOtaFromFirestore(idToken, true);
 
   let latestApkRelease: {
     apkReady: boolean;
@@ -8107,14 +8128,21 @@ app.post('/api/ota/release', async (req, res) => {
     return res.status(400).json({ success: false, error: 'latestVersion is required' });
   }
   const state = readServerOTAState();
-  state.appRelease = {
+  const nextRelease = {
     ...release,
     id: 'active_release',
+    featureFlags: state.featureFlags,
     publishedBy: authCheck.email || release.publishedBy || 'martorefe@gmail.com',
     publishedAt: release.publishedAt || new Date().toISOString(),
   };
+  state.appRelease = nextRelease;
   writeServerOTAState(state);
-  return res.json({ success: true, appRelease: state.appRelease });
+
+  const adminIdToken = extractFirebaseBearerToken(req);
+  if (adminIdToken) {
+    await fsRestSetDoc('otaAppReleases', 'active_release', nextRelease, adminIdToken, { merge: true }).catch(() => false);
+  }
+  return res.json({ success: true, appRelease: nextRelease });
 });
 
 app.post('/api/ota/features', async (req, res) => {
@@ -8134,6 +8162,21 @@ app.post('/api/ota/features', async (req, res) => {
     return res.status(400).json({ success: false, error: 'flag or flagsMap is required' });
   }
   writeServerOTAState(state);
+
+  const adminIdToken = extractFirebaseBearerToken(req);
+  if (adminIdToken) {
+    await fsRestSetDoc(
+      'otaAppReleases',
+      'active_release',
+      {
+        id: 'active_release',
+        featureFlags: state.featureFlags,
+        updatedAt: new Date().toISOString(),
+      },
+      adminIdToken,
+      { merge: true }
+    ).catch(() => false);
+  }
   return res.json({ success: true, featureFlags: state.featureFlags });
 });
 
@@ -8151,6 +8194,11 @@ app.post('/api/ota/notifications', async (req, res) => {
   const state = readServerOTAState();
   state.notifications = [item, ...state.notifications.filter((n: any) => n.id !== item.id)].slice(0, 60);
   writeServerOTAState(state);
+
+  const adminIdToken = extractFirebaseBearerToken(req);
+  if (adminIdToken) {
+    await fsRestSetDoc('otaNotifications', sanitizeDocId(item.id, 'notif'), item, adminIdToken, { merge: true }).catch(() => false);
+  }
   return res.json({ success: true, notification: item });
 });
 
@@ -8165,6 +8213,11 @@ app.delete('/api/ota/notifications/:id', async (req, res) => {
   const state = readServerOTAState();
   state.notifications = state.notifications.filter((n: any) => n.id !== id);
   writeServerOTAState(state);
+
+  const adminIdToken = extractFirebaseBearerToken(req);
+  if (adminIdToken && id) {
+    await fsRestDeleteDoc('otaNotifications', sanitizeDocId(id, 'notif'), adminIdToken).catch(() => false);
+  }
   return res.json({ success: true });
 });
 
@@ -9068,13 +9121,16 @@ app.post('/api/admin/users/delete-release', async (req, res) => {
     if (referralChanged) saveReferralStore();
 
     // Clear any prior account_delete / suspend / lock security blocks & tombstones so email can register fresh
-    const releaseStats = await securityService.releaseDeletedEmailForReregistration({
-      userId: requestedUserId || undefined,
-      email: requestedEmail || undefined,
-      extraUserIds: Array.from(targetIds),
-      reason,
-      adminEmail: authCheck.email || 'super_admin'
-    });
+    const releaseStats = await securityService.releaseDeletedEmailForReregistration(
+      {
+        userId: requestedUserId || undefined,
+        email: requestedEmail || undefined,
+        extraUserIds: Array.from(targetIds),
+        reason,
+        adminEmail: authCheck.email || 'super_admin'
+      },
+      extractFirebaseBearerToken(req)
+    );
 
     return res.json({
       success: true,
@@ -9139,7 +9195,7 @@ app.post('/api/auth/send-login-otp', async (req, res) => {
     }
 
     const code = String(crypto.randomInt(100000, 1000000));
-    recordEmailOtpChallenge(cleanEmail, code, 'login');
+    const challengeToken = recordEmailOtpChallenge(cleanEmail, code, 'login');
 
     const delivery = await dispatchOtpEmail({
       email: cleanEmail,
@@ -9163,6 +9219,7 @@ app.post('/api/auth/send-login-otp', async (req, res) => {
     return res.json({
       success: true,
       delivered: true,
+      challengeToken,
       deliveredTo: cleanEmail,
       accountName: matched?.fullName || undefined,
       message: `A 6-digit login code has been sent to ${cleanEmail}.`
@@ -9179,6 +9236,7 @@ app.post('/api/auth/verify-otp-login', async (req, res) => {
   try {
     const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
     const code = String(req.body?.code || '').trim();
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken.trim() : undefined;
     if (!cleanEmail || !cleanEmail.includes('@') || !code) {
       return res.status(400).json({ success: false, error: 'Email and 6-digit login code are required.' });
     }
@@ -9199,7 +9257,7 @@ app.post('/api/auth/verify-otp-login', async (req, res) => {
       });
     }
 
-    const check = verifyEmailOtpChallenge(cleanEmail, code, 'login');
+    const check = verifyEmailOtpChallenge(cleanEmail, code, 'login', challengeToken);
     if (!check.valid) {
       return res.status(401).json({
         success: false,
@@ -9276,6 +9334,8 @@ app.get('/api/admin/users', async (req, res) => {
   }
 
   try {
+    const adminIdToken = extractFirebaseBearerToken(req);
+    await hydrateDirectoryUsersFromFirestore(adminIdToken);
     const result = await harvestAllDirectoryUsers({
       linkingMemoryStore,
       referralMemoryStore,
@@ -9306,6 +9366,7 @@ app.post('/api/admin/users/sync-batch', async (req, res) => {
     });
   }
 
+  const adminIdToken = extractFirebaseBearerToken(req);
   const incoming = Array.isArray(req.body?.users) ? req.body.users : [];
   let syncedCount = 0;
   for (const raw of incoming) {
@@ -9313,7 +9374,12 @@ app.post('/api/admin/users/sync-batch', async (req, res) => {
       allowPrivilegedFields: true,
       defaultSource: raw?.directorySource || 'firestore'
     });
-    if (saved) syncedCount += 1;
+    if (saved) {
+      syncedCount += 1;
+      if (adminIdToken) {
+        void syncDirectoryUserToFirestore(saved, adminIdToken);
+      }
+    }
   }
 
   return res.json({
@@ -9340,6 +9406,10 @@ app.post('/api/admin/users/update', async (req, res) => {
   }
 
   const updated = applyAdminUpdateToServerUser(userId, updates, fallbackProfile);
+  const adminIdToken = extractFirebaseBearerToken(req);
+  if (updated && adminIdToken) {
+    await syncDirectoryUserToFirestore(updated, adminIdToken);
+  }
   return res.json({ success: true, user: updated });
 });
 
@@ -9392,10 +9462,11 @@ app.post('/api/admin/email-test', async (req, res) => {
 // ==========================================
 // ASPIRANT STORED MOCK EXAMS (6 PERMANENT STARTERS + WEEKLY TOURNAMENT ARCHIVES)
 // ==========================================
-app.get('/api/aspirant/mock-exams', async (_req, res) => {
+app.get('/api/aspirant/mock-exams', async (req, res) => {
   try {
-    await getOrAdvanceWeeklyTournament(serverDb);
-    const exams = await ensureStarterMockExamsSeeded(serverDb);
+    const idToken = extractFirebaseBearerToken(req);
+    await getOrAdvanceWeeklyTournament(serverDb, new Date(), idToken);
+    const exams = await ensureStarterMockExamsSeeded(serverDb, idToken);
     return res.json({
       success: true,
       count: exams.length,
@@ -9413,9 +9484,12 @@ app.get('/api/aspirant/mock-exams', async (_req, res) => {
 // Active & Archived Weekly National Mock Tournaments (Auto-scheduled weekly)
 app.get('/api/aspirant/tournaments/current', async (req, res) => {
   try {
+    const idToken = extractFirebaseBearerToken(req);
     const userId = String(req.query?.userId || '').trim();
-    const { activeTournament, activePaper, archivedTournaments } = await getOrAdvanceWeeklyTournament(serverDb);
-    const registration = userId ? getTournamentRegistration(activeTournament.id, userId) : null;
+    const { activeTournament, activePaper, archivedTournaments } = await getOrAdvanceWeeklyTournament(serverDb, new Date(), idToken);
+    const registration = userId
+      ? await getTournamentRegistrationPersistent(activeTournament.id, userId, idToken)
+      : null;
     return res.json({
       success: true,
       tournament: activeTournament,
@@ -9459,9 +9533,10 @@ app.post('/api/aspirant/tournaments/register', async (req, res) => {
       });
     }
 
-    const { activeTournament } = await getOrAdvanceWeeklyTournament(serverDb);
+    const idToken = extractFirebaseBearerToken(req);
+    const { activeTournament } = await getOrAdvanceWeeklyTournament(serverDb, new Date(), idToken);
     const targetTournamentId = String(tournamentId || activeTournament.id).trim();
-    const existingReg = getTournamentRegistration(targetTournamentId, cleanUserId);
+    const existingReg = await getTournamentRegistrationPersistent(targetTournamentId, cleanUserId, idToken);
     if (existingReg) {
       return res.json({
         success: true,
@@ -9477,6 +9552,7 @@ app.post('/api/aspirant/tournaments/register', async (req, res) => {
     let newWalletBalanceNaira: number | undefined;
 
     if (method === 'wallet') {
+      await hydrateWalletLedgerFromFirestore(cleanUserId, idToken);
       const debitRef = `nmt_wallet_${targetTournamentId}_${cleanUserId}_${Date.now()}`;
       const debitRes = debitWalletLedger({
         userId: cleanUserId,
@@ -9492,6 +9568,7 @@ app.post('/api/aspirant/tournaments/register', async (req, res) => {
           error: debitRes.error || `Insufficient Wallet balance. You need at least ₦${feeNaira.toLocaleString()} to enter this week's National Mock Tournament.`
         });
       }
+      await syncWalletLedgerToFirestore(debitRes.wallet, debitRes.transaction, idToken);
       verifiedRef = debitRef;
       newWalletBalanceNaira = debitRes.wallet.balanceNaira;
     } else {
@@ -9533,6 +9610,7 @@ app.post('/api/aspirant/tournaments/register', async (req, res) => {
 
     const result = await recordTournamentRegistration({
       serverDb,
+      idToken,
       tournamentId: targetTournamentId,
       userId: cleanUserId,
       userName: String(userName || 'Aspirant').trim().slice(0, 100),
@@ -9587,9 +9665,10 @@ app.post('/api/aspirant/tournaments/submit', async (req, res) => {
       });
     }
 
-    const { activeTournament } = await getOrAdvanceWeeklyTournament(serverDb);
+    const idToken = extractFirebaseBearerToken(req);
+    const { activeTournament } = await getOrAdvanceWeeklyTournament(serverDb, new Date(), idToken);
     const targetId = String(tournamentId || activeTournament.id).trim();
-    const reg = getTournamentRegistration(targetId, cleanUserId);
+    const reg = await getTournamentRegistrationPersistent(targetId, cleanUserId, idToken);
     const isAdminActor = Boolean(cleanEmail && AUTHORIZED_SUPER_ADMINS.includes(cleanEmail));
 
     if (!reg && !isAdminActor) {
@@ -9601,6 +9680,7 @@ app.post('/api/aspirant/tournaments/submit', async (req, res) => {
 
     const submitted = await submitTournamentScore({
       serverDb,
+      idToken,
       tournamentId: targetId,
       userId: cleanUserId,
       userName: String(userName || reg?.userName || 'Aspirant').trim().slice(0, 100),
@@ -9648,6 +9728,7 @@ app.post('/api/admin/tournaments/update-prizes', async (req, res) => {
 
     const updated = await updateTournamentPrizesByAdmin({
       serverDb,
+      idToken: extractFirebaseBearerToken(req),
       tournamentId,
       adminEmail: authCheck.email || 'martorefe@gmail.com',
       title,
@@ -9684,6 +9765,7 @@ app.post('/api/admin/tournaments/archive-to-bank', async (req, res) => {
 
     const result = await archiveTournamentPaperToMockBank({
       serverDb,
+      idToken: extractFirebaseBearerToken(req),
       tournamentId: req.body?.tournamentId
     });
 
@@ -9699,6 +9781,14 @@ app.post('/api/admin/tournaments/archive-to-bank', async (req, res) => {
       error: err?.message || 'Failed to archive tournament paper to mock bank.'
     });
   }
+});
+
+// Virtual Classroom WebRTC ICE server configuration (STUN + optional TURN)
+app.get('/api/classroom/ice-config', (_req, res) => {
+  res.json({
+    success: true,
+    iceServers: getClassroomIceServers(),
+  });
 });
 
 // Vite Middleware for Dev or Static Files for Prod
@@ -9790,6 +9880,9 @@ async function startServer() {
   httpServer.on('error', (err) => {
     console.error('HTTP server failed to bind port:', err);
   });
+
+  // Attach real-time Virtual Classroom WebSocket signaling & whiteboard/chat sync server on /ws/classroom
+  attachClassroomWebSocketServer(httpServer);
 
   if (!isProduction) {
     viteReadyPromise = (async () => {

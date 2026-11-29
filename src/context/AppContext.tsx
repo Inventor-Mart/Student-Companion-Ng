@@ -3557,6 +3557,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           error: data?.error || 'Could not send 6-digit login code. Please check your email and try again.'
         };
       }
+      if (typeof data.challengeToken === 'string' && data.challengeToken.trim()) {
+        try {
+          sessionStorage.setItem(`sc_otp_token_${cleanEmail}`, data.challengeToken.trim());
+        } catch {}
+      }
       return {
         success: true,
         deliveredTo: data.deliveredTo || cleanEmail,
@@ -3583,6 +3588,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, error: 'Please enter the 6-digit code sent to your email.' };
     }
 
+    let challengeToken: string | undefined;
+    try {
+      challengeToken = sessionStorage.getItem(`sc_otp_token_${cleanEmail}`) || undefined;
+    } catch {}
+
     try {
       const res = await fetch('/api/auth/verify-otp-login', {
         method: 'POST',
@@ -3590,7 +3600,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           'Content-Type': 'application/json',
           ...getSecurityHeaders({ userEmail: cleanEmail })
         },
-        body: JSON.stringify({ email: cleanEmail, code: cleanCode })
+        body: JSON.stringify({
+          email: cleanEmail,
+          code: cleanCode,
+          ...(challengeToken ? { challengeToken } : {})
+        })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.authenticated || !data?.profile) {
@@ -3599,6 +3613,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           error: data?.error || 'Invalid or expired 6-digit login code. Please request a new code.'
         };
       }
+      try {
+        sessionStorage.removeItem(`sc_otp_token_${cleanEmail}`);
+      } catch {}
 
       if (typeof data.otaAdminToken === 'string') {
         setServerOTAAdminToken(data.otaAdminToken);

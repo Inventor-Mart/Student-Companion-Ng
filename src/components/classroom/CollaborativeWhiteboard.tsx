@@ -33,7 +33,15 @@ interface CollaborativeWhiteboardProps {
   topic: string;
   subject?: string;
   tutorName?: string;
+  syncedStrokes?: WhiteboardStroke[];
+  syncedStickerNotes?: BoardStickerNote[];
+  syncedGridMode?: WhiteboardGridMode;
   onStrokeDrawn?: (stroke: WhiteboardStroke) => void;
+  onUndoStroke?: (strokeId?: string) => void;
+  onClearBoard?: () => void;
+  onNoteUpsert?: (note: BoardStickerNote) => void;
+  onNoteDelete?: (noteId: string) => void;
+  onGridModeChange?: (mode: WhiteboardGridMode) => void;
   externalFormulaToStamp?: { id: number; latex: string } | null;
 }
 
@@ -163,7 +171,15 @@ const MATH_STAMPS = ['∫', '∑', '√x', 'π', 'θ', 'd/dx', '⇌', 'Δ', 'λ'
 const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> = ({
   participantRole,
   topic,
+  syncedStrokes,
+  syncedStickerNotes,
+  syncedGridMode,
   onStrokeDrawn,
+  onUndoStroke,
+  onClearBoard,
+  onNoteUpsert,
+  onNoteDelete,
+  onGridModeChange,
   externalFormulaToStamp
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -243,6 +259,25 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
   const currentPointsRef = useRef<{ x: number; y: number }[]>([]);
   const rafIdRef = useRef<number | null>(null);
 
+  // Hydrate board state from authoritative real-time WebSocket sync without re-emitting
+  useEffect(() => {
+    if (syncedStrokes !== undefined) {
+      setStrokes(syncedStrokes);
+    }
+  }, [syncedStrokes]);
+
+  useEffect(() => {
+    if (syncedStickerNotes !== undefined) {
+      setStickerNotes(syncedStickerNotes);
+    }
+  }, [syncedStickerNotes]);
+
+  useEffect(() => {
+    if (syncedGridMode !== undefined) {
+      setGridMode(syncedGridMode);
+    }
+  }, [syncedGridMode]);
+
   // Stamp custom formula pushed from side Formulas tab into the board
   const lastExternalStampIdRef = useRef<number | null>(null);
   useEffect(() => {
@@ -267,11 +302,13 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
       authorRole: participantRole
     };
     setStickerNotes(prev => [...prev, newNote]);
-  }, [externalFormulaToStamp, activeColor, participantRole, stickerNotes.length]);
+    onNoteUpsert?.(newNote);
+  }, [externalFormulaToStamp, activeColor, participantRole, stickerNotes.length, onNoteUpsert]);
 
   // Background selector helper
   const handleSelectBackground = (bg: WhiteboardGridMode) => {
     setGridMode(bg);
+    onGridModeChange?.(bg);
     setIsBackgroundMenuOpen(false);
     if (bg === 'whiteboard' && (activeColor === '#F8FAFC' || activeColor === '#ffffff')) {
       setActiveColor('#0F172A');
@@ -628,6 +665,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
         authorRole: participantRole
       };
       setStickerNotes(prev => [...prev, newNote]);
+      onNoteUpsert?.(newNote);
       return;
     }
 
@@ -829,11 +867,16 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
     setDraggingNoteId(null);
 
     if (latestX !== noteStartX || latestY !== noteStartY) {
-      setStickerNotes(prev =>
-        prev.map(n => (n.id === noteId ? { ...n, x: latestX, y: latestY } : n))
-      );
+      setStickerNotes(prev => {
+        const updated = prev.map(n => (n.id === noteId ? { ...n, x: latestX, y: latestY } : n));
+        const movedNote = updated.find(n => n.id === noteId);
+        if (movedNote) {
+          onNoteUpsert?.(movedNote);
+        }
+        return updated;
+      });
     }
-  }, []);
+  }, [onNoteUpsert]);
 
   const handleStartEditNote = useCallback((note: BoardStickerNote, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -851,7 +894,8 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
   const handleDeleteNote = useCallback((noteId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setStickerNotes(prev => prev.filter(n => n.id !== noteId));
-  }, []);
+    onNoteDelete?.(noteId);
+  }, [onNoteDelete]);
 
   // Commit typed note directly to the board as a movable sticker
   const handleCommitInlineNote = () => {
@@ -861,18 +905,27 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
     }
 
     if (activeInlineEditor.isEditingExisting && activeInlineEditor.id) {
-      setStickerNotes(prev =>
-        prev.map(n =>
-          n.id === activeInlineEditor.id
+      const targetId = activeInlineEditor.id;
+      const trimmedText = activeInlineEditor.text.trim();
+      const nextFontSize = activeInlineEditor.fontSize;
+      const nextColor = activeInlineEditor.color;
+      setStickerNotes(prev => {
+        const updated = prev.map(n =>
+          n.id === targetId
             ? {
                 ...n,
-                text: activeInlineEditor.text.trim(),
-                fontSize: activeInlineEditor.fontSize,
-                color: activeInlineEditor.color
+                text: trimmedText,
+                fontSize: nextFontSize,
+                color: nextColor
               }
             : n
-        )
-      );
+        );
+        const edited = updated.find(n => n.id === targetId);
+        if (edited) {
+          onNoteUpsert?.(edited);
+        }
+        return updated;
+      });
     } else {
       const newNote: BoardStickerNote = {
         id: `sn-${Date.now()}`,
@@ -885,6 +938,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
         authorRole: participantRole
       };
       setStickerNotes(prev => [...prev, newNote]);
+      onNoteUpsert?.(newNote);
     }
 
     setActiveInlineEditor(null);
@@ -970,6 +1024,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
     };
 
     setStickerNotes(prev => [...prev, newNote]);
+    onNoteUpsert?.(newNote);
     setSpeechTranscript('');
     setIsSpeechListening(false);
   };
@@ -982,6 +1037,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
     const last = strokes[strokes.length - 1];
     setStrokes(prev => prev.slice(0, prev.length - 1));
     setRedoStack(prev => [last, ...prev]);
+    onUndoStroke?.(last.id);
   };
 
   const handleRedo = () => {
@@ -989,6 +1045,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
     const next = redoStack[0];
     setRedoStack(prev => prev.slice(1));
     setStrokes(prev => [...prev, next]);
+    onStrokeDrawn?.(next);
   };
 
   const handleClearBoard = () => {
@@ -996,6 +1053,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
     setRedoStack([]);
     setStickerNotes([]);
     setActiveInlineEditor(null);
+    onClearBoard?.();
   };
 
   const handleDownloadSnapshot = () => {
@@ -1422,6 +1480,7 @@ const CollaborativeWhiteboardComponent: React.FC<CollaborativeWhiteboardProps> =
                   authorRole: participantRole
                 };
                 setStickerNotes(prev => [...prev, newNote]);
+                onNoteUpsert?.(newNote);
                 setIsStemDrawerOpen(false);
                 setActiveInlineEditor(null);
               }}

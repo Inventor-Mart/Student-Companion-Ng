@@ -4,6 +4,7 @@ interface ClassroomCanvasHUDProps {
   initialSecondsLeft: number;
   isMicActive: boolean;
   isLowDataMode: boolean;
+  liveAudioLevel?: number;
   onTimerExpire?: () => void;
   className?: string;
 }
@@ -12,6 +13,7 @@ export const ClassroomCanvasHUD: React.FC<ClassroomCanvasHUDProps> = ({
   initialSecondsLeft,
   isMicActive,
   isLowDataMode,
+  liveAudioLevel,
   onTimerExpire,
   className = ''
 }) => {
@@ -28,6 +30,9 @@ export const ClassroomCanvasHUD: React.FC<ClassroomCanvasHUDProps> = ({
 
   const isLowDataModeRef = useRef<boolean>(isLowDataMode);
   isLowDataModeRef.current = isLowDataMode;
+
+  const liveAudioLevelRef = useRef<number | undefined>(liveAudioLevel);
+  liveAudioLevelRef.current = liveAudioLevel;
 
   const onTimerExpireRef = useRef(onTimerExpire);
   onTimerExpireRef.current = onTimerExpire;
@@ -116,13 +121,22 @@ export const ClassroomCanvasHUD: React.FC<ClassroomCanvasHUDProps> = ({
     }
 
     ctx.save();
+    const realLevel = liveAudioLevelRef.current;
+    const barWeights = [0.65, 0.95, 1.0, 0.85, 0.6];
     for (let i = 0; i < waveCount; i++) {
       let barH = 3;
       if (micActive) {
-        // Dynamic harmonics for realistic voice audio presence without DOM reflow
-        const s1 = Math.sin(wavePhaseRef.current + i * 0.9);
-        const s2 = Math.cos(wavePhaseRef.current * 0.7 + i * 0.5);
-        barH = Math.max(3, Math.min(18, 5 + Math.abs(s1 * 9) + Math.abs(s2 * 4)));
+        if (typeof realLevel === 'number') {
+          // Real Web Audio AnalyserNode RMS input with subtle harmonic variation across bars
+          const harmonic = 0.85 + 0.15 * Math.sin(wavePhaseRef.current * 1.4 + i * 1.1);
+          const dynamicHeight = realLevel * 15 * barWeights[i] * harmonic;
+          barH = Math.max(4, Math.min(18, 4 + dynamicHeight));
+        } else {
+          // Fallback harmonic motion when no audio analyser stream is attached
+          const s1 = Math.sin(wavePhaseRef.current + i * 0.9);
+          const s2 = Math.cos(wavePhaseRef.current * 0.7 + i * 0.5);
+          barH = Math.max(3, Math.min(18, 5 + Math.abs(s1 * 9) + Math.abs(s2 * 4)));
+        }
       }
 
       ctx.fillStyle = micActive ? '#10B981' : '#475569';

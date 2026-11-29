@@ -20,6 +20,7 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   memoryLocalCache,
+  enableNetwork,
   doc,
   getDocFromServer,
   type Firestore
@@ -41,12 +42,21 @@ const canUsePersistentIndexedDb =
   typeof indexedDB !== 'undefined' &&
   !isEmbeddedIframe;
 
+const browserTransportSettings =
+  typeof window !== 'undefined'
+    ? {
+        // Force HTTP long-polling in browser to avoid 10s WebChannel streaming hangs on mobile LTE proxies and iframes
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 20 }
+      }
+    : {};
+
 let firestoreDb: Firestore;
 try {
   firestoreDb = initializeFirestore(
     app,
     {
-      experimentalAutoDetectLongPolling: true,
+      ...browserTransportSettings,
       ignoreUndefinedProperties: true,
       localCache: canUsePersistentIndexedDb
         ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
@@ -59,7 +69,7 @@ try {
     firestoreDb = initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        ...browserTransportSettings,
         ignoreUndefinedProperties: true,
         localCache: memoryLocalCache()
       },
@@ -232,11 +242,17 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-// Initial connection boot test with graceful debounce to allow network channel initialization
+// Initial connection boot test with graceful debounce + automatic online reconnect
 if (typeof window !== 'undefined') {
   setTimeout(() => {
-    testConnection().catch(() => {});
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      testConnection().catch(() => {});
+    }
   }, 1200);
+
+  window.addEventListener('online', () => {
+    enableNetwork(firestoreDb).catch(() => {});
+  });
 }
 
 export const FIREBASE_PROJECT_ID = String((firebaseConfig as any).projectId || '').trim();

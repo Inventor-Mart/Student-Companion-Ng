@@ -1,4 +1,3 @@
-import fs from 'fs';
 import express, { Request, Response, NextFunction } from 'express';
 import {
   Firestore,
@@ -10,9 +9,14 @@ import {
   query,
   limit as firestoreLimit
 } from 'firebase/firestore/lite';
+import {
+  extractFirebaseBearerToken,
+  fsRestGetDoc,
+  fsRestListDocs,
+  fsRestSetDoc
+} from './serverFirestoreRest';
 
 export const AUTHORIZED_SUPER_ADMINS = ['martorefe@gmail.com', 'wowrealities@gmail.com'];
-const STORE_PATH = '/tmp/sc-security-store.json';
 
 export type SecurityIncidentCategory =
   | 'fraud'
@@ -164,50 +168,17 @@ const withdrawalVelocityMap = new Map<string, number[]>();
 const spamViolationMap = new Map<string, number[]>();
 const reportVelocityMap = new Map<string, { ts: number; category: string; reportId: string }[]>();
 
-function loadDiskStore(): void {
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      const raw = fs.readFileSync(STORE_PATH, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed.incidents)) memoryStore.incidents = parsed.incidents;
-      if (Array.isArray(parsed.reports)) memoryStore.reports = parsed.reports;
-      if (Array.isArray(parsed.blocks)) memoryStore.blocks = parsed.blocks;
-      if (Array.isArray(parsed.deletedAccounts)) memoryStore.deletedAccounts = parsed.deletedAccounts;
-      if (parsed.automationPolicy && typeof parsed.automationPolicy === 'object') {
-        memoryStore.automationPolicy = {
-          ...DEFAULT_AUTOMATION_POLICY,
-          ...parsed.automationPolicy
-        };
-      }
-      if (parsed.processedPaystackRefs && typeof parsed.processedPaystackRefs === 'object') {
-        memoryStore.processedPaystackRefs = parsed.processedPaystackRefs;
-      }
-    }
-  } catch (err) {
-    console.warn('[Security] Could not load disk store:', err);
-  }
+// Stateless runtime: no local disk JSON file writes. Trim in-memory warm caches safely.
+function trimMemoryStore(): void {
+  if (memoryStore.incidents.length > 350) memoryStore.incidents.length = 350;
+  if (memoryStore.reports.length > 250) memoryStore.reports.length = 250;
+  if (memoryStore.blocks.length > 300) memoryStore.blocks.length = 300;
+  if (memoryStore.deletedAccounts.length > 200) memoryStore.deletedAccounts.length = 200;
 }
 
 function saveDiskStore(): void {
-  try {
-    fs.writeFileSync(
-      STORE_PATH,
-      JSON.stringify({
-        incidents: memoryStore.incidents.slice(0, 350),
-        reports: memoryStore.reports.slice(0, 250),
-        blocks: memoryStore.blocks.slice(0, 300),
-        deletedAccounts: memoryStore.deletedAccounts.slice(0, 200),
-        automationPolicy: memoryStore.automationPolicy,
-        processedPaystackRefs: memoryStore.processedPaystackRefs
-      }),
-      'utf8'
-    );
-  } catch (err) {
-    console.warn('[Security] Could not save disk store:', err);
-  }
+  trimMemoryStore();
 }
-
-loadDiskStore();
 
 function sanitizeFirestoreId(raw: string): string {
   return String(raw || 'id')
@@ -300,6 +271,7 @@ export function getDeletedAccountsSnapshot(): DeletedAccountTombstone[] {
 export class SecurityService {
   private db: Firestore;
   private hydratedFromFirestore = false;
+  private lastAuthedHydrationAt = 0;
   private firestoreSecurityRulesAvailable = true;
 
   constructor(db: Firestore) {
@@ -314,15 +286,91 @@ export class SecurityService {
     }
   }
 
+  private async persistDoc(
+    collectionName: string,
+    docId: string,
+    data: Record<string, any>,
+    idToken?: string | null,
+    merge = true
+  ): Promise<void> {
+    if (idToken) {
+      const ok = await fsRestSetDoc(collectionName, docId, data, idToken, { merge }).catch(() => false);
+      if (ok) return;
+    }
+    if (this.firestoreSecurityRulesAvailable) {
+      try {
+        await setDoc(doc(this.db, collectionName, docId), data, { merge });
+      } catch (err) {
+        this.markIfPermissionError(err);
+      }
+    }
+  }
+
   getAutomationPolicy(): SecurityAutomationPolicy {
     return memoryStore.automationPolicy;
   }
 
-  async hydrateFromFirestore(): Promise<void> {
+  async hydrateFromFirestore(idToken?: string | null, force = false): Promise<void> {
+    const now = Date.now();
+    // If authenticated with a Super Admin Firebase token, allow fresh Cloud Firestore REST hydration
+    if (idToken) {
+      if (!force && this.lastAuthedHydrationAt > 0 && now - this.lastAuthedHydrationAt < 15000) {
+        return;
+      }
+      this.lastAuthedHydrationAt = now;
+      try {
+        const [fsInc, fsRep, fsBlk, polDoc, fsRefs] = await Promise.all([
+          fsRestListDocs<ServerSecurityIncident>('security_incidents', idToken, 200),
+          fsRestListDocs<ServerSecurityReport>('security_reports', idToken, 150),
+          fsRestListDocs<ServerSecurityBlock>('security_blocks', idToken, 200),
+          fsRestGetDoc<Partial<SecurityAutomationPolicy>>('security_policies', 'default', idToken),
+          fsRestListDocs<ProcessedRefRecord>('processed_paystack_refs', idToken, 250)
+        ]);
+
+        const mergeById = <T extends { id: string }>(existing: T[], incoming: T[]): T[] => {
+          const map = new Map<string, T>();
+          for (const item of incoming) if (item && item.id) map.set(item.id, item);
+          for (const item of existing) if (item && item.id && !map.has(item.id)) map.set(item.id, item);
+          return Array.from(map.values());
+        };
+
+        if (fsInc.length > 0) {
+          memoryStore.incidents = mergeById(memoryStore.incidents, fsInc).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        }
+        if (fsRep.length > 0) {
+          memoryStore.reports = mergeById(memoryStore.reports, fsRep).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        }
+        if (fsBlk.length > 0) {
+          memoryStore.blocks = mergeById(memoryStore.blocks, fsBlk).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        }
+        if (polDoc) {
+          memoryStore.automationPolicy = {
+            ...DEFAULT_AUTOMATION_POLICY,
+            ...polDoc
+          };
+        }
+        for (const refRec of fsRefs) {
+          if (refRec && refRec.reference) {
+            const safeId = sanitizeFirestoreId(refRec.reference);
+            memoryStore.processedPaystackRefs[safeId] = refRec;
+          }
+        }
+        trimMemoryStore();
+        return;
+      } catch {
+        // Fall through to lite client probe if needed
+      }
+    }
+
     if (this.hydratedFromFirestore || !this.firestoreSecurityRulesAvailable) return;
     this.hydratedFromFirestore = true;
     try {
-      // Probe security_incidents first to avoid parallel failed queries when rules aren't deployed yet
       const incSnap = await getDocs(query(collection(this.db, 'security_incidents'), firestoreLimit(150)));
       const [repSnap, blkSnap, polSnap] = await Promise.all([
         getDocs(query(collection(this.db, 'security_reports'), firestoreLimit(100))),
@@ -369,7 +417,6 @@ export class SecurityService {
           )
           .map(inc => inc.ipAddress as string)
       );
-      let clearedOwnerBlocks = false;
       for (const blk of memoryStore.blocks) {
         if (
           blk.active &&
@@ -380,26 +427,20 @@ export class SecurityService {
           blk.active = false;
           blk.reason = `${blk.reason} (Cleared: verified owner exemption)`;
           blk.updatedAt = new Date().toISOString();
-          clearedOwnerBlocks = true;
-          if (this.firestoreSecurityRulesAvailable) {
-            void setDoc(doc(this.db, 'security_blocks', blk.id), blk, { merge: true }).catch(() => {});
-          }
+          void this.persistDoc('security_blocks', blk.id, blk, idToken, true);
         }
       }
-      if (clearedOwnerBlocks) {
-        saveDiskStore();
-      }
 
-      saveDiskStore();
+      trimMemoryStore();
     } catch (err) {
-      // Non-fatal if Firestore security rules aren't deployed yet; disk/memory store continues working
       this.markIfPermissionError(err);
     }
   }
 
   async updateAutomationPolicy(
     partial: Partial<SecurityAutomationPolicy>,
-    adminEmail: string
+    adminEmail: string,
+    idToken?: string | null
   ): Promise<SecurityAutomationPolicy> {
     const clamp = (val: unknown, fallback: number, min: number, max: number): number => {
       const n = Number(val);
@@ -443,20 +484,15 @@ export class SecurityService {
     };
 
     memoryStore.automationPolicy = updated;
-    saveDiskStore();
-
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'security_policies', 'default'), updated, { merge: true });
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    await this.persistDoc('security_policies', 'default', updated, idToken, true);
 
     return updated;
   }
 
-  async recordIncident(input: Omit<ServerSecurityIncident, 'id' | 'createdAt'>): Promise<ServerSecurityIncident> {
+  async recordIncident(
+    input: Omit<ServerSecurityIncident, 'id' | 'createdAt'>,
+    idToken?: string | null
+  ): Promise<ServerSecurityIncident> {
     const id = `INC_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const incident: ServerSecurityIncident = {
       id,
@@ -467,27 +503,23 @@ export class SecurityService {
     };
 
     memoryStore.incidents.unshift(incident);
-    if (memoryStore.incidents.length > 350) memoryStore.incidents.length = 350;
-    saveDiskStore();
+    trimMemoryStore();
 
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'security_incidents', id), incident);
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    await this.persistDoc('security_incidents', id, incident, idToken, false);
 
     return incident;
   }
 
-  async createOrActivateBlock(params: {
-    blockType: SecurityBlockType;
-    targetValue: string;
-    reason: string;
-    createdBy: string;
-    durationMinutes?: number;
-  }): Promise<ServerSecurityBlock> {
+  async createOrActivateBlock(
+    params: {
+      blockType: SecurityBlockType;
+      targetValue: string;
+      reason: string;
+      createdBy: string;
+      durationMinutes?: number;
+    },
+    idToken?: string | null
+  ): Promise<ServerSecurityBlock> {
     const rawTarget = String(params.targetValue).trim();
     const normTarget = rawTarget.includes('@') ? rawTarget.toLowerCase() : rawTarget;
     const id = sanitizeFirestoreId(`BLK_${params.blockType}_${normTarget}`);
@@ -514,51 +546,43 @@ export class SecurityService {
     } else {
       memoryStore.blocks.unshift(block);
     }
-    saveDiskStore();
+    trimMemoryStore();
 
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'security_blocks', id), block);
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    await this.persistDoc('security_blocks', id, block, idToken, false);
 
     // Mirror account status / wallet freeze onto users doc when possible
     if (
-      this.firestoreSecurityRulesAvailable &&
-      (params.blockType === 'account_suspend' ||
-        params.blockType === 'account_lock' ||
-        params.blockType === 'wallet_freeze')
+      params.blockType === 'account_suspend' ||
+      params.blockType === 'account_lock' ||
+      params.blockType === 'wallet_freeze'
     ) {
-      try {
-        let userUpdates: Record<string, any> = {};
-        if (params.blockType === 'account_suspend') {
-          userUpdates = { accountStatus: 'suspended', suspensionReason: block.reason, suspendedAt: nowIso };
-        } else if (params.blockType === 'account_lock') {
-          userUpdates = {
-            accountStatus: 'locked',
-            lockReason: block.reason,
-            lockedUntil: expiresAt || null
-          };
-        } else {
-          userUpdates = { walletFrozen: true, walletFrozenReason: block.reason };
-        }
-        await setDoc(doc(this.db, 'users', sanitizeFirestoreId(normTarget)), userUpdates, { merge: true });
-      } catch (err) {
-        this.markIfPermissionError(err);
+      let userUpdates: Record<string, any> = {};
+      if (params.blockType === 'account_suspend') {
+        userUpdates = { accountStatus: 'suspended', suspensionReason: block.reason, suspendedAt: nowIso };
+      } else if (params.blockType === 'account_lock') {
+        userUpdates = {
+          accountStatus: 'locked',
+          lockReason: block.reason,
+          lockedUntil: expiresAt || null
+        };
+      } else {
+        userUpdates = { walletFrozen: true, walletFrozenReason: block.reason };
       }
+      await this.persistDoc('users', sanitizeFirestoreId(normTarget), userUpdates, idToken, true);
     }
 
     return block;
   }
 
-  async deactivateBlock(params: {
-    blockId?: string;
-    blockType?: SecurityBlockType;
-    targetValue?: string;
-    adminEmail: string;
-  }): Promise<ServerSecurityBlock | null> {
+  async deactivateBlock(
+    params: {
+      blockId?: string;
+      blockType?: SecurityBlockType;
+      targetValue?: string;
+      adminEmail: string;
+    },
+    idToken?: string | null
+  ): Promise<ServerSecurityBlock | null> {
     const nowIso = new Date().toISOString();
     const normTarget = params.targetValue ? params.targetValue.toLowerCase().trim() : '';
 
@@ -598,32 +622,21 @@ export class SecurityService {
 
     if (!matched) return null;
 
-    saveDiskStore();
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'security_blocks', matched.id), matched, { merge: true });
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    trimMemoryStore();
+    await this.persistDoc('security_blocks', matched.id, matched, idToken, true);
 
     if (
-      this.firestoreSecurityRulesAvailable &&
-      (matched.blockType === 'account_suspend' ||
-        matched.blockType === 'account_lock' ||
-        matched.blockType === 'wallet_freeze')
+      matched.blockType === 'account_suspend' ||
+      matched.blockType === 'account_lock' ||
+      matched.blockType === 'wallet_freeze'
     ) {
-      try {
-        const userUpdates =
-          matched.blockType === 'account_suspend'
-            ? { accountStatus: 'active', suspensionReason: '' }
-            : matched.blockType === 'account_lock'
-            ? { accountStatus: 'active', lockReason: '', lockedUntil: '' }
-            : { walletFrozen: false, walletFrozenReason: '' };
-        await setDoc(doc(this.db, 'users', sanitizeFirestoreId(matched.targetValue)), userUpdates, { merge: true });
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
+      const userUpdates =
+        matched.blockType === 'account_suspend'
+          ? { accountStatus: 'active', suspensionReason: '' }
+          : matched.blockType === 'account_lock'
+          ? { accountStatus: 'active', lockReason: '', lockedUntil: '' }
+          : { walletFrozen: false, walletFrozenReason: '' };
+      await this.persistDoc('users', sanitizeFirestoreId(matched.targetValue), userUpdates, idToken, true);
     }
 
     return matched;
@@ -783,14 +796,17 @@ export class SecurityService {
   /**
    * Soft-delete and scrub PII while preserving audit logs & enforcing login/access tombstone
    */
-  async softDeleteAccount(params: {
-    targetValue: string;
-    userId?: string;
-    email?: string;
-    role?: string;
-    reason: string;
-    adminEmail: string;
-  }): Promise<{ tombstone: DeletedAccountTombstone; blocks: ServerSecurityBlock[] }> {
+  async softDeleteAccount(
+    params: {
+      targetValue: string;
+      userId?: string;
+      email?: string;
+      role?: string;
+      reason: string;
+      adminEmail: string;
+    },
+    idToken?: string | null
+  ): Promise<{ tombstone: DeletedAccountTombstone; blocks: ServerSecurityBlock[] }> {
     const cleanTarget = String(params.targetValue).trim();
     const candidates = Array.from(
       new Set(
@@ -811,18 +827,21 @@ export class SecurityService {
 
     // Deactivate any prior temporary locks/suspends so active enforcement cleanly reflects account_delete
     for (const target of candidates) {
-      await this.deactivateBlock({ blockType: 'account_lock', targetValue: target, adminEmail: params.adminEmail });
-      await this.deactivateBlock({ blockType: 'account_suspend', targetValue: target, adminEmail: params.adminEmail });
+      await this.deactivateBlock({ blockType: 'account_lock', targetValue: target, adminEmail: params.adminEmail }, idToken);
+      await this.deactivateBlock({ blockType: 'account_suspend', targetValue: target, adminEmail: params.adminEmail }, idToken);
     }
 
     const createdBlocks: ServerSecurityBlock[] = [];
     for (const target of candidates) {
-      const blk = await this.createOrActivateBlock({
-        blockType: 'account_delete',
-        targetValue: target,
-        reason: reasonText,
-        createdBy: params.adminEmail
-      });
+      const blk = await this.createOrActivateBlock(
+        {
+          blockType: 'account_delete',
+          targetValue: target,
+          reason: reasonText,
+          createdBy: params.adminEmail
+        },
+        idToken
+      );
       createdBlocks.push(blk);
     }
 
@@ -843,49 +862,49 @@ export class SecurityService {
         d => d.userId !== tombstone.userId && d.originalEmail !== tombstone.originalEmail
       )
     ].slice(0, 200);
-    saveDiskStore();
 
-    if (this.firestoreSecurityRulesAvailable && tombstone.userId) {
-      try {
-        await setDoc(
-          doc(this.db, 'users', sanitizeFirestoreId(tombstone.userId)),
-          {
-            fullName: 'Deleted Account',
-            email: scrubbedEmail,
-            accountStatus: 'deleted',
-            deletedAt: nowIso,
-            deletedBy: params.adminEmail,
-            deletionReason: reasonText,
-            walletFrozen: true,
-            walletFrozenReason: 'Account permanently closed',
-            studentData: null,
-            parentData: null,
-            tutorData: null,
-            adminData: null,
-            growthPartnerData: null
-          },
-          { merge: true }
-        );
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
+    if (tombstone.userId) {
+      await this.persistDoc(
+        'users',
+        sanitizeFirestoreId(tombstone.userId),
+        {
+          fullName: 'Deleted Account',
+          email: scrubbedEmail,
+          accountStatus: 'deleted',
+          deletedAt: nowIso,
+          deletedBy: params.adminEmail,
+          deletionReason: reasonText,
+          walletFrozen: true,
+          walletFrozenReason: 'Account permanently closed',
+          studentData: null,
+          parentData: null,
+          tutorData: null,
+          adminData: null,
+          growthPartnerData: null
+        },
+        idToken,
+        true
+      );
     }
 
-    await this.recordIncident({
-      category: 'abuse',
-      severity: 'high',
-      status: 'resolved',
-      source: 'server_guard',
-      title: `Account Soft-Deleted & PII Scrubbed (${params.userId || cleanTarget})`,
-      description: `Super Admin ${params.adminEmail} soft-deleted account "${cleanTarget}" (${reasonText}). Profile scrubbed to "Deleted Account" while security audit logs were retained.`,
-      actorUserId: tombstone.userId,
-      actorEmail: tombstone.originalEmail,
-      actorRole: params.role,
-      endpoint: '/api/security/action',
-      actionTaken: 'Account Soft-Deleted & Scrubbed',
-      resolvedBy: params.adminEmail,
-      resolvedAt: nowIso
-    });
+    await this.recordIncident(
+      {
+        category: 'abuse',
+        severity: 'high',
+        status: 'resolved',
+        source: 'server_guard',
+        title: `Account Soft-Deleted & PII Scrubbed (${params.userId || cleanTarget})`,
+        description: `Super Admin ${params.adminEmail} soft-deleted account "${cleanTarget}" (${reasonText}). Profile scrubbed to "Deleted Account" while security audit logs were retained.`,
+        actorUserId: tombstone.userId,
+        actorEmail: tombstone.originalEmail,
+        actorRole: params.role,
+        endpoint: '/api/security/action',
+        actionTaken: 'Account Soft-Deleted & Scrubbed',
+        resolvedBy: params.adminEmail,
+        resolvedAt: nowIso
+      },
+      idToken
+    );
 
     return { tombstone, blocks: createdBlocks };
   }
@@ -894,13 +913,16 @@ export class SecurityService {
    * Release a deleted account's email and userId(s) from any prior account_delete/suspend/lock blocks
    * and deleted tombstones so the person can immediately register a fresh account.
    */
-  async releaseDeletedEmailForReregistration(params: {
-    userId?: string;
-    email?: string;
-    extraUserIds?: string[];
-    reason?: string;
-    adminEmail: string;
-  }): Promise<{ clearedBlocks: number; clearedTombstones: number }> {
+  async releaseDeletedEmailForReregistration(
+    params: {
+      userId?: string;
+      email?: string;
+      extraUserIds?: string[];
+      reason?: string;
+      adminEmail: string;
+    },
+    idToken?: string | null
+  ): Promise<{ clearedBlocks: number; clearedTombstones: number }> {
     const targetSet = new Set<string>(
       [
         params.userId,
@@ -931,9 +953,7 @@ export class SecurityService {
         blk.active = false;
         blk.updatedAt = nowIso;
         clearedBlocks += 1;
-        if (this.firestoreSecurityRulesAvailable) {
-          void setDoc(doc(this.db, 'security_blocks', blk.id), blk, { merge: true }).catch(() => {});
-        }
+        void this.persistDoc('security_blocks', blk.id, blk, idToken, true);
       }
     }
 
@@ -945,24 +965,23 @@ export class SecurityService {
     });
     const clearedTombstones = beforeTombstones - memoryStore.deletedAccounts.length;
 
-    if (clearedBlocks > 0 || clearedTombstones > 0) {
-      saveDiskStore();
-    }
-
-    await this.recordIncident({
-      category: 'abuse',
-      severity: 'low',
-      status: 'resolved',
-      source: 'server_guard',
-      title: `Account Deleted & Email Released (${params.email || params.userId})`,
-      description: `Super Admin ${params.adminEmail} permanently deleted account "${params.email || params.userId}" and released the email for fresh registration (${params.reason || 'Admin account reset'}). Cleared ${clearedBlocks} block(s) and ${clearedTombstones} tombstone(s).`,
-      actorUserId: params.userId,
-      actorEmail: params.email?.toLowerCase().trim(),
-      endpoint: '/api/admin/users/delete-release',
-      actionTaken: 'Account Purged & Email Released',
-      resolvedBy: params.adminEmail,
-      resolvedAt: nowIso
-    });
+    await this.recordIncident(
+      {
+        category: 'abuse',
+        severity: 'low',
+        status: 'resolved',
+        source: 'server_guard',
+        title: `Account Deleted & Email Released (${params.email || params.userId})`,
+        description: `Super Admin ${params.adminEmail} permanently deleted account "${params.email || params.userId}" and released the email for fresh registration (${params.reason || 'Admin account reset'}). Cleared ${clearedBlocks} block(s) and ${clearedTombstones} tombstone(s).`,
+        actorUserId: params.userId,
+        actorEmail: params.email?.toLowerCase().trim(),
+        endpoint: '/api/admin/users/delete-release',
+        actionTaken: 'Account Purged & Email Released',
+        resolvedBy: params.adminEmail,
+        resolvedAt: nowIso
+      },
+      idToken
+    );
 
     return { clearedBlocks, clearedTombstones };
   }
@@ -1038,17 +1057,23 @@ export class SecurityService {
     });
   }
 
-  async isPaystackRefProcessed(reference: string): Promise<boolean> {
+  async isPaystackRefProcessed(reference: string, idToken?: string | null): Promise<boolean> {
     const safeId = sanitizeFirestoreId(reference);
     if (memoryStore.processedPaystackRefs[safeId]) {
       return true;
+    }
+    if (idToken) {
+      const remote = await fsRestGetDoc<ProcessedRefRecord>('processed_paystack_refs', safeId, idToken).catch(() => null);
+      if (remote) {
+        memoryStore.processedPaystackRefs[safeId] = remote;
+        return true;
+      }
     }
     if (this.firestoreSecurityRulesAvailable) {
       try {
         const snap = await getDoc(doc(this.db, 'processed_paystack_refs', safeId));
         if (snap.exists()) {
           memoryStore.processedPaystackRefs[safeId] = snap.data() as ProcessedRefRecord;
-          saveDiskStore();
           return true;
         }
       } catch (err) {
@@ -1058,17 +1083,10 @@ export class SecurityService {
     return false;
   }
 
-  async markPaystackRefProcessed(record: ProcessedRefRecord): Promise<void> {
+  async markPaystackRefProcessed(record: ProcessedRefRecord, idToken?: string | null): Promise<void> {
     const safeId = sanitizeFirestoreId(record.reference);
     memoryStore.processedPaystackRefs[safeId] = record;
-    saveDiskStore();
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'processed_paystack_refs', safeId), record);
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    await this.persistDoc('processed_paystack_refs', safeId, record, idToken, false);
   }
 
   async checkPaymentVelocity(req: Request, userId: string, email: string | undefined, amountNaira: number): Promise<void> {
@@ -1357,35 +1375,32 @@ export class SecurityService {
         }
 
         memoryStore.reports.unshift(report);
-        if (memoryStore.reports.length > 250) memoryStore.reports.length = 250;
-        saveDiskStore();
+        trimMemoryStore();
 
-        if (this.firestoreSecurityRulesAvailable) {
-          try {
-            await setDoc(doc(this.db, 'security_reports', id), report);
-          } catch (err) {
-            this.markIfPermissionError(err);
-          }
-        }
+        const reqIdToken = extractFirebaseBearerToken(req);
+        await this.persistDoc('security_reports', id, report, reqIdToken, false);
 
         // Mirror into Security Incident Queue so Super Admin sees user reports in real time
         const mappedCategory: SecurityIncidentCategory =
           cleanCategory === 'payment_anomaly' ? 'fraud' : (cleanCategory as SecurityIncidentCategory);
-        await this.recordIncident({
-          category: mappedCategory,
-          severity: incidentSeverity,
-          status: incidentStatus,
-          source: 'user_report',
-          title: `User Report: ${cleanCategory.replace('_', ' ').toUpperCase()}${cleanSuspect ? ` (${cleanSuspect})` : ''}`,
-          description: `${report.description}${cleanSuspect ? ` [Suspect: ${cleanSuspect}]` : ''}`,
-          actorUserId: cleanSuspect && !cleanSuspect.includes('@') ? cleanSuspect : report.reporterUserId,
-          actorEmail: cleanSuspect?.includes('@') ? cleanSuspect : report.reporterEmail,
-          actorRole: report.reporterRole,
-          ipAddress: ip,
-          deviceFingerprint: fp,
-          endpoint: evidenceContext || 'account_menu_report',
-          actionTaken: autoActionTaken || 'Awaiting Super Admin Triage'
-        });
+        await this.recordIncident(
+          {
+            category: mappedCategory,
+            severity: incidentSeverity,
+            status: incidentStatus,
+            source: 'user_report',
+            title: `User Report: ${cleanCategory.replace('_', ' ').toUpperCase()}${cleanSuspect ? ` (${cleanSuspect})` : ''}`,
+            description: `${report.description}${cleanSuspect ? ` [Suspect: ${cleanSuspect}]` : ''}`,
+            actorUserId: cleanSuspect && !cleanSuspect.includes('@') ? cleanSuspect : report.reporterUserId,
+            actorEmail: cleanSuspect?.includes('@') ? cleanSuspect : report.reporterEmail,
+            actorRole: report.reporterRole,
+            ipAddress: ip,
+            deviceFingerprint: fp,
+            endpoint: evidenceContext || 'account_menu_report',
+            actionTaken: autoActionTaken || 'Awaiting Super Admin Triage'
+          },
+          reqIdToken
+        );
 
         return res.json({
           success: true,
@@ -1598,7 +1613,8 @@ export class SecurityService {
         });
       }
 
-      await this.hydrateFromFirestore();
+      const adminIdToken = extractFirebaseBearerToken(req);
+      await this.hydrateFromFirestore(adminIdToken, true);
 
       const activeBlocks = memoryStore.blocks.filter(b => b.active && !isBlockExpired(b));
       const openThreats = memoryStore.incidents.filter(
@@ -1666,6 +1682,8 @@ export class SecurityService {
       }
 
       const nowIso = new Date().toISOString();
+      const adminIdToken = extractFirebaseBearerToken(req);
+      await this.hydrateFromFirestore(adminIdToken);
 
       const resolveTargets = (): string[] => {
         return Array.from(
@@ -1697,7 +1715,7 @@ export class SecurityService {
 
       try {
         if (action === 'update_automation_policy' && policy && typeof policy === 'object') {
-          const updatedPolicy = await this.updateAutomationPolicy(policy, actor);
+          const updatedPolicy = await this.updateAutomationPolicy(policy, actor, adminIdToken);
           return res.json({
             success: true,
             automationPolicy: updatedPolicy,
@@ -1713,20 +1731,23 @@ export class SecurityService {
           const mins = Math.max(5, Number(durationMinutes) || 60);
           let primaryBlock: ServerSecurityBlock | null = null;
           for (const t of targets) {
-            const blk = await this.createOrActivateBlock({
-              blockType: 'account_lock',
-              targetValue: String(t),
-              reason: reason || `Timed account lock (${mins}m) issued by Super Admin`,
-              createdBy: actor,
-              durationMinutes: mins
-            });
+            const blk = await this.createOrActivateBlock(
+              {
+                blockType: 'account_lock',
+                targetValue: String(t),
+                reason: reason || `Timed account lock (${mins}m) issued by Super Admin`,
+                createdBy: actor,
+                durationMinutes: mins
+              },
+              adminIdToken
+            );
             if (!primaryBlock) primaryBlock = blk;
           }
           if (incidentId) {
-            await this.updateIncidentStatus(incidentId, 'resolved', actor, `Account Locked (${mins}m)`);
+            await this.updateIncidentStatus(incidentId, 'resolved', actor, `Account Locked (${mins}m)`, adminIdToken);
           }
           if (reportId) {
-            await this.updateReportStatus(reportId, 'resolved', actor, `Account Locked (${mins}m)`);
+            await this.updateReportStatus(reportId, 'resolved', actor, `Account Locked (${mins}m)`, adminIdToken);
           }
           return res.json({
             success: true,
@@ -1740,14 +1761,17 @@ export class SecurityService {
           const targets = expandLinkedTargets(resolveTargets(), blockId);
           let blk: ServerSecurityBlock | null = null;
           if (blockId) {
-            blk = await this.deactivateBlock({ blockId, blockType: 'account_lock', adminEmail: actor });
+            blk = await this.deactivateBlock({ blockId, blockType: 'account_lock', adminEmail: actor }, adminIdToken);
           }
           for (const t of targets) {
-            const lifted = await this.deactivateBlock({
-              blockType: 'account_lock',
-              targetValue: String(t),
-              adminEmail: actor
-            });
+            const lifted = await this.deactivateBlock(
+              {
+                blockType: 'account_lock',
+                targetValue: String(t),
+                adminEmail: actor
+              },
+              adminIdToken
+            );
             if (!blk) blk = lifted;
           }
           return res.json({ success: true, block: blk, message: `Timed lock lifted for ${targets[0] || blockId}.` });
@@ -1760,19 +1784,22 @@ export class SecurityService {
           }
           let primaryBlock: ServerSecurityBlock | null = null;
           for (const t of targets) {
-            const blk = await this.createOrActivateBlock({
-              blockType: 'account_suspend',
-              targetValue: String(t),
-              reason: reason || 'Account suspended indefinitely by Super Admin pending review',
-              createdBy: actor
-            });
+            const blk = await this.createOrActivateBlock(
+              {
+                blockType: 'account_suspend',
+                targetValue: String(t),
+                reason: reason || 'Account suspended indefinitely by Super Admin pending review',
+                createdBy: actor
+              },
+              adminIdToken
+            );
             if (!primaryBlock) primaryBlock = blk;
           }
           if (incidentId) {
-            await this.updateIncidentStatus(incidentId, 'resolved', actor, 'Account Suspended');
+            await this.updateIncidentStatus(incidentId, 'resolved', actor, 'Account Suspended', adminIdToken);
           }
           if (reportId) {
-            await this.updateReportStatus(reportId, 'resolved', actor, 'Account Suspended');
+            await this.updateReportStatus(reportId, 'resolved', actor, 'Account Suspended', adminIdToken);
           }
           return res.json({ success: true, block: primaryBlock, message: `Account ${targets[0]} suspended indefinitely.` });
         }
@@ -1781,14 +1808,17 @@ export class SecurityService {
           const targets = expandLinkedTargets(resolveTargets(), blockId);
           let blk: ServerSecurityBlock | null = null;
           if (blockId) {
-            blk = await this.deactivateBlock({ blockId, blockType: 'account_suspend', adminEmail: actor });
+            blk = await this.deactivateBlock({ blockId, blockType: 'account_suspend', adminEmail: actor }, adminIdToken);
           }
           for (const t of targets) {
-            const lifted = await this.deactivateBlock({
-              blockType: 'account_suspend',
-              targetValue: String(t),
-              adminEmail: actor
-            });
+            const lifted = await this.deactivateBlock(
+              {
+                blockType: 'account_suspend',
+                targetValue: String(t),
+                adminEmail: actor
+              },
+              adminIdToken
+            );
             if (!blk) blk = lifted;
           }
           return res.json({ success: true, block: blk, message: `Account ${targets[0] || blockId} reactivated.` });
@@ -1796,19 +1826,22 @@ export class SecurityService {
 
         if (action === 'delete_account' && resolveTargets().length > 0) {
           const targets = resolveTargets();
-          const result = await this.softDeleteAccount({
-            targetValue: String(targets[0]),
-            userId: targetUserId ? String(targetUserId) : (!String(targets[0]).includes('@') ? String(targets[0]) : undefined),
-            email: targetEmail ? String(targetEmail) : (String(targets[0]).includes('@') ? String(targets[0]) : undefined),
-            role: targetRole ? String(targetRole) : undefined,
-            reason: reason || 'Account soft-deleted and PII scrubbed by Super Admin',
-            adminEmail: actor
-          });
+          const result = await this.softDeleteAccount(
+            {
+              targetValue: String(targets[0]),
+              userId: targetUserId ? String(targetUserId) : (!String(targets[0]).includes('@') ? String(targets[0]) : undefined),
+              email: targetEmail ? String(targetEmail) : (String(targets[0]).includes('@') ? String(targets[0]) : undefined),
+              role: targetRole ? String(targetRole) : undefined,
+              reason: reason || 'Account soft-deleted and PII scrubbed by Super Admin',
+              adminEmail: actor
+            },
+            adminIdToken
+          );
           if (incidentId) {
-            await this.updateIncidentStatus(incidentId, 'resolved', actor, 'Account Soft-Deleted & Scrubbed');
+            await this.updateIncidentStatus(incidentId, 'resolved', actor, 'Account Soft-Deleted & Scrubbed', adminIdToken);
           }
           if (reportId) {
-            await this.updateReportStatus(reportId, 'resolved', actor, 'Account Soft-Deleted & Scrubbed');
+            await this.updateReportStatus(reportId, 'resolved', actor, 'Account Soft-Deleted & Scrubbed', adminIdToken);
           }
           return res.json({
             success: true,
@@ -1825,19 +1858,22 @@ export class SecurityService {
           }
           let primaryBlock: ServerSecurityBlock | null = null;
           for (const t of targets) {
-            const blk = await this.createOrActivateBlock({
-              blockType: 'wallet_freeze',
-              targetValue: String(t),
-              reason: reason || 'Wallet frozen pending fraud/payment investigation',
-              createdBy: actor
-            });
+            const blk = await this.createOrActivateBlock(
+              {
+                blockType: 'wallet_freeze',
+                targetValue: String(t),
+                reason: reason || 'Wallet frozen pending fraud/payment investigation',
+                createdBy: actor
+              },
+              adminIdToken
+            );
             if (!primaryBlock) primaryBlock = blk;
           }
           if (incidentId) {
-            await this.updateIncidentStatus(incidentId, 'investigating', actor, 'Wallet Frozen');
+            await this.updateIncidentStatus(incidentId, 'investigating', actor, 'Wallet Frozen', adminIdToken);
           }
           if (reportId) {
-            await this.updateReportStatus(reportId, 'investigating', actor, 'Wallet Frozen');
+            await this.updateReportStatus(reportId, 'investigating', actor, 'Wallet Frozen', adminIdToken);
           }
           return res.json({ success: true, block: primaryBlock, message: `Wallet for ${targets[0]} frozen.` });
         }
@@ -1846,14 +1882,17 @@ export class SecurityService {
           const targets = expandLinkedTargets(resolveTargets(), blockId);
           let blk: ServerSecurityBlock | null = null;
           if (blockId) {
-            blk = await this.deactivateBlock({ blockId, blockType: 'wallet_freeze', adminEmail: actor });
+            blk = await this.deactivateBlock({ blockId, blockType: 'wallet_freeze', adminEmail: actor }, adminIdToken);
           }
           for (const t of targets) {
-            const lifted = await this.deactivateBlock({
-              blockType: 'wallet_freeze',
-              targetValue: String(t),
-              adminEmail: actor
-            });
+            const lifted = await this.deactivateBlock(
+              {
+                blockType: 'wallet_freeze',
+                targetValue: String(t),
+                adminEmail: actor
+              },
+              adminIdToken
+            );
             if (!blk) blk = lifted;
           }
           return res.json({ success: true, block: blk, message: `Wallet for ${targets[0] || blockId} unfrozen.` });
@@ -1861,19 +1900,23 @@ export class SecurityService {
 
         if ((action === 'block_ip' || action === 'block_device') && targetValue) {
           const blockType: SecurityBlockType = action === 'block_ip' ? 'ip' : 'device_fingerprint';
-          const blk = await this.createOrActivateBlock({
-            blockType,
-            targetValue: String(targetValue),
-            reason: reason || `Blocked manually by Super Admin (${actor})`,
-            createdBy: actor,
-            durationMinutes: durationMinutes ? Number(durationMinutes) : undefined
-          });
+          const blk = await this.createOrActivateBlock(
+            {
+              blockType,
+              targetValue: String(targetValue),
+              reason: reason || `Blocked manually by Super Admin (${actor})`,
+              createdBy: actor,
+              durationMinutes: durationMinutes ? Number(durationMinutes) : undefined
+            },
+            adminIdToken
+          );
           if (incidentId) {
             await this.updateIncidentStatus(
               incidentId,
               'auto_blocked',
               actor,
-              `${blockType === 'ip' ? 'IP' : 'Device'} Blocked`
+              `${blockType === 'ip' ? 'IP' : 'Device'} Blocked`,
+              adminIdToken
             );
           }
           return res.json({ success: true, block: blk, message: `${blockType} ${targetValue} blocked.` });
@@ -1887,15 +1930,18 @@ export class SecurityService {
               error: 'Soft-deleted account tombstones cannot be reversed.'
             });
           }
-          const blk = await this.deactivateBlock({
-            blockId,
-            targetValue: targetValue ? String(targetValue) : undefined,
-            adminEmail: actor
-          });
+          const blk = await this.deactivateBlock(
+            {
+              blockId,
+              targetValue: targetValue ? String(targetValue) : undefined,
+              adminEmail: actor
+            },
+            adminIdToken
+          );
           if (existingBlk && (existingBlk.blockType === 'account_lock' || existingBlk.blockType === 'account_suspend' || existingBlk.blockType === 'wallet_freeze')) {
             const linked = expandLinkedTargets([existingBlk.targetValue]);
             for (const t of linked) {
-              await this.deactivateBlock({ blockType: existingBlk.blockType, targetValue: t, adminEmail: actor });
+              await this.deactivateBlock({ blockType: existingBlk.blockType, targetValue: t, adminEmail: actor }, adminIdToken);
             }
           }
           return res.json({ success: true, block: blk, message: 'Security block lifted.' });
@@ -1918,7 +1964,8 @@ export class SecurityService {
               ? 'Resolved by Super Admin'
               : action === 'dismiss_incident'
               ? 'Dismissed'
-              : 'Under Investigation'
+              : 'Under Investigation',
+            adminIdToken
           );
           return res.json({ success: true, incident: inc, message: `Incident updated to ${statusMap[action]}.` });
         }
@@ -1940,7 +1987,8 @@ export class SecurityService {
               ? 'Resolved by Super Admin'
               : action === 'dismiss_report'
               ? 'Dismissed'
-              : 'Under Investigation'
+              : 'Under Investigation',
+            adminIdToken
           );
           return res.json({
             success: true,
@@ -1961,7 +2009,8 @@ export class SecurityService {
     incidentId: string,
     status: SecurityIncidentStatus,
     resolvedBy: string,
-    actionTaken?: string
+    actionTaken?: string,
+    idToken?: string | null
   ): Promise<ServerSecurityIncident | null> {
     const inc = memoryStore.incidents.find(i => i.id === incidentId);
     if (!inc) return null;
@@ -1969,14 +2018,7 @@ export class SecurityService {
     inc.resolvedBy = resolvedBy;
     inc.resolvedAt = new Date().toISOString();
     if (actionTaken) inc.actionTaken = actionTaken;
-    saveDiskStore();
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'security_incidents', inc.id), inc, { merge: true });
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    await this.persistDoc('security_incidents', inc.id, inc, idToken, true);
     return inc;
   }
 
@@ -1984,7 +2026,8 @@ export class SecurityService {
     reportId: string,
     status: ServerSecurityReport['status'],
     resolvedBy: string,
-    actionTaken?: string
+    actionTaken?: string,
+    idToken?: string | null
   ): Promise<ServerSecurityReport | null> {
     const rep = memoryStore.reports.find(r => r.id === reportId);
     if (!rep) return null;
@@ -1992,14 +2035,7 @@ export class SecurityService {
     rep.resolvedBy = resolvedBy;
     rep.resolvedAt = new Date().toISOString();
     if (actionTaken) rep.actionTaken = actionTaken;
-    saveDiskStore();
-    if (this.firestoreSecurityRulesAvailable) {
-      try {
-        await setDoc(doc(this.db, 'security_reports', rep.id), rep, { merge: true });
-      } catch (err) {
-        this.markIfPermissionError(err);
-      }
-    }
+    await this.persistDoc('security_reports', rep.id, rep, idToken, true);
     return rep;
   }
 }

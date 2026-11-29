@@ -1,4 +1,3 @@
-import fs from 'fs';
 import {
   collection,
   doc,
@@ -6,6 +5,11 @@ import {
   getDocs,
   setDoc,
 } from 'firebase/firestore/lite';
+import {
+  fsRestGetDoc,
+  fsRestListDocs,
+  fsRestSetDoc,
+} from './serverFirestoreRest';
 import {
   STARTER_STORED_MOCK_EXAMS,
   buildWeeklyTournamentFallbackPaper,
@@ -17,7 +21,6 @@ import type {
   WeeklyTournamentLeaderboardEntry,
 } from './src/types';
 
-export const ASPIRANT_EXAMS_STORE_FILE = '/tmp/sc-aspirant-exams-store.json';
 export const WEEKLY_TOURNAMENT_ENTRY_FEE_NAIRA = 500;
 
 interface AspirantExamStoreShape {
@@ -29,7 +32,8 @@ interface AspirantExamStoreShape {
 }
 
 let memoryStore: AspirantExamStoreShape | null = null;
-let firestoreHydratedOnce = false;
+let lastFirestoreHydrationMs = 0;
+const HYDRATION_TTL_MS = 60_000;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -128,59 +132,44 @@ function buildStarterExamMap(): Record<string, StoredMockExam> {
   return map;
 }
 
-function loadStoreFromDisk(): AspirantExamStoreShape {
+function getMemoryStore(): AspirantExamStoreShape {
   if (memoryStore) return memoryStore;
-
-  let loaded: Partial<AspirantExamStoreShape> | null = null;
-  try {
-    if (fs.existsSync(ASPIRANT_EXAMS_STORE_FILE)) {
-      const raw = fs.readFileSync(ASPIRANT_EXAMS_STORE_FILE, 'utf8');
-      loaded = JSON.parse(raw);
-    }
-  } catch {
-    loaded = null;
-  }
-
-  const starterMap = buildStarterExamMap();
-  const mergedMockExams: Record<string, StoredMockExam> = { ...starterMap };
-
-  // Preserve any existing stored exams (never regenerate or overwrite existing tournament archives)
-  if (loaded?.mockExams && typeof loaded.mockExams === 'object') {
-    for (const [id, exam] of Object.entries(loaded.mockExams)) {
-      if (exam && exam.id && Array.isArray(exam.questions) && exam.questions.length > 0) {
-        mergedMockExams[id] = exam;
-      }
-    }
-  }
-
   memoryStore = {
     version: 1,
-    mockExams: mergedMockExams,
-    tournaments: loaded?.tournaments && typeof loaded.tournaments === 'object' ? loaded.tournaments : {},
-    registrations: loaded?.registrations && typeof loaded.registrations === 'object' ? loaded.registrations : {},
-    updatedAt: loaded?.updatedAt || nowIso(),
+    mockExams: buildStarterExamMap(),
+    tournaments: {},
+    registrations: {},
+    updatedAt: nowIso(),
   };
-
-  persistStoreToDisk();
   return memoryStore;
 }
 
-function persistStoreToDisk(): void {
-  if (!memoryStore) return;
-  memoryStore.updatedAt = nowIso();
-  try {
-    fs.writeFileSync(ASPIRANT_EXAMS_STORE_FILE, JSON.stringify(memoryStore, null, 2), 'utf8');
-  } catch (err) {
-    console.warn('[AspirantExams] Could not persist disk store:', err);
+function touchMemoryStore(): void {
+  if (memoryStore) {
+    memoryStore.updatedAt = nowIso();
   }
 }
 
 export function resetAspirantExamMemoryCache(): void {
   memoryStore = null;
-  firestoreHydratedOnce = false;
+  lastFirestoreHydrationMs = 0;
 }
 
-async function trySyncExamToFirestore(serverDb: any, exam: StoredMockExam): Promise<void> {
+async function trySyncExamToFirestore(
+  serverDb: any,
+  exam: StoredMockExam,
+  idToken?: string | null
+): Promise<void> {
+  // Prefer authenticated Firestore REST bridge when a verified user/admin token is available
+  if (idToken) {
+    const existing = await fsRestGetDoc<StoredMockExam>('aspirantMockExams', exam.id, idToken);
+    if (!existing) {
+      const ok = await fsRestSetDoc('aspirantMockExams', exam.id, exam, idToken);
+      if (ok) return;
+    } else {
+      return;
+    }
+  }
   if (!serverDb) return;
   try {
     const ref = doc(serverDb, 'aspirantMockExams', exam.id);
@@ -189,55 +178,109 @@ async function trySyncExamToFirestore(serverDb: any, exam: StoredMockExam): Prom
       await setDoc(ref, exam);
     }
   } catch {
-    // Firestore client-lite server SDK without admin credentials is expected to hit permission-denied
-    // on write; Super Admin client session & disk store keep everything consistent.
+    // Expected if called without admin credentials; admin sessions sync via authenticated REST
   }
 }
 
-async function trySyncTournamentToFirestore(serverDb: any, tournament: WeeklyNationalTournament): Promise<void> {
+async function trySyncTournamentToFirestore(
+  serverDb: any,
+  tournament: WeeklyNationalTournament,
+  idToken?: string | null
+): Promise<void> {
+  if (idToken) {
+    const ok = await fsRestSetDoc('nationalMockTournaments', tournament.id, tournament, idToken);
+    if (ok) return;
+  }
   if (!serverDb) return;
   try {
     await setDoc(doc(serverDb, 'nationalMockTournaments', tournament.id), tournament);
   } catch {
-    // Best-effort sync
+    // Best-effort fallback
   }
 }
 
-export async function hydrateAspirantExamsFromFirestore(serverDb: any): Promise<void> {
-  const store = loadStoreFromDisk();
-  if (!serverDb || firestoreHydratedOnce) return;
-  firestoreHydratedOnce = true;
+async function trySyncRegistrationToFirestore(
+  serverDb: any,
+  reg: TournamentRegistrationRecord,
+  idToken?: string | null
+): Promise<void> {
+  if (idToken) {
+    const ok = await fsRestSetDoc('tournamentRegistrations', reg.id, reg, idToken);
+    if (ok) return;
+  }
+  if (!serverDb) return;
+  try {
+    await setDoc(doc(serverDb, 'tournamentRegistrations', reg.id), reg);
+  } catch {
+    // Best-effort fallback
+  }
+}
+
+export async function hydrateAspirantExamsFromFirestore(
+  serverDb: any,
+  idToken?: string | null
+): Promise<void> {
+  const store = getMemoryStore();
+  const now = Date.now();
+  if (!idToken && now - lastFirestoreHydrationMs < HYDRATION_TTL_MS && lastFirestoreHydrationMs > 0) {
+    return;
+  }
+  lastFirestoreHydrationMs = now;
 
   try {
-    const snap = await getDocs(collection(serverDb, 'aspirantMockExams'));
-    let changed = false;
-    snap.forEach((docSnap: any) => {
-      const data = docSnap.data() as StoredMockExam;
+    // 1. Hydrate stored exams via authenticated REST first, falling back to serverDb
+    let examsList: StoredMockExam[] = [];
+    if (idToken) {
+      examsList = await fsRestListDocs<StoredMockExam>('aspirantMockExams', idToken, 100);
+    }
+    if (examsList.length === 0 && serverDb) {
+      const snap = await getDocs(collection(serverDb, 'aspirantMockExams'));
+      snap.forEach((docSnap: any) => {
+        const data = docSnap.data() as StoredMockExam;
+        if (data) examsList.push(data);
+      });
+    }
+    for (const data of examsList) {
       if (data && data.id && Array.isArray(data.questions) && data.questions.length > 0) {
         if (!store.mockExams[data.id]) {
           store.mockExams[data.id] = data;
-          changed = true;
         }
       }
-    });
+    }
 
-    const tourneySnap = await getDocs(collection(serverDb, 'nationalMockTournaments'));
-    tourneySnap.forEach((docSnap: any) => {
-      const data = docSnap.data() as WeeklyNationalTournament;
+    // 2. Hydrate weekly tournaments
+    let tourneyList: WeeklyNationalTournament[] = [];
+    if (idToken) {
+      tourneyList = await fsRestListDocs<WeeklyNationalTournament>('nationalMockTournaments', idToken, 100);
+    }
+    if (tourneyList.length === 0 && serverDb) {
+      const tourneySnap = await getDocs(collection(serverDb, 'nationalMockTournaments'));
+      tourneySnap.forEach((docSnap: any) => {
+        const data = docSnap.data() as WeeklyNationalTournament;
+        if (data) tourneyList.push(data);
+      });
+    }
+    for (const data of tourneyList) {
       if (data && data.id) {
         const local = store.tournaments[data.id];
         if (!local || (data.updatedAt && (!local.updatedAt || data.updatedAt > local.updatedAt))) {
           store.tournaments[data.id] = data;
-          changed = true;
         }
       }
-    });
-
-    if (changed) {
-      persistStoreToDisk();
     }
+
+    // 3. Hydrate registrations when caller token is provided
+    if (idToken) {
+      const regs = await fsRestListDocs<TournamentRegistrationRecord>('tournamentRegistrations', idToken, 300);
+      for (const reg of regs) {
+        if (reg && reg.tournamentId && reg.userId) {
+          store.registrations[`${reg.tournamentId}__${reg.userId}`] = reg;
+        }
+      }
+    }
+    touchMemoryStore();
   } catch {
-    // Offline or restricted read; local disk store + bundled 6 starter exams remain authoritative
+    // Offline or restricted read; bundled 6 starter exams + warm memory cache remain available
   }
 }
 
@@ -245,27 +288,26 @@ export async function hydrateAspirantExamsFromFirestore(serverDb: any): Promise<
  * Guarantees the 6 fixed starter mock exams (2 JAMB, 2 WAEC, 2 NECO) exist
  * without ever regenerating or duplicating them on subsequent calls.
  */
-export async function ensureStarterMockExamsSeeded(serverDb?: any): Promise<StoredMockExam[]> {
-  const store = loadStoreFromDisk();
-  await hydrateAspirantExamsFromFirestore(serverDb);
+export async function ensureStarterMockExamsSeeded(
+  serverDb?: any,
+  idToken?: string | null
+): Promise<StoredMockExam[]> {
+  const store = getMemoryStore();
+  await hydrateAspirantExamsFromFirestore(serverDb, idToken);
 
-  let changed = false;
   for (const starter of STARTER_STORED_MOCK_EXAMS) {
     if (!store.mockExams[starter.id]) {
       store.mockExams[starter.id] = starter;
-      changed = true;
-      await trySyncExamToFirestore(serverDb, starter);
+      await trySyncExamToFirestore(serverDb, starter, idToken);
     }
   }
-  if (changed) {
-    persistStoreToDisk();
-  }
+  touchMemoryStore();
 
   return listStoredMockExams();
 }
 
 export function listStoredMockExams(): StoredMockExam[] {
-  const store = loadStoreFromDisk();
+  const store = getMemoryStore();
   return Object.values(store.mockExams).sort((a, b) => {
     // Starter exams (1..6) always first in order, followed by newest tournament archives
     if (a.source === 'starter' && b.source !== 'starter') return -1;
@@ -278,7 +320,7 @@ export function listStoredMockExams(): StoredMockExam[] {
 }
 
 export function getStoredMockExamById(examId: string): StoredMockExam | null {
-  const store = loadStoreFromDisk();
+  const store = getMemoryStore();
   return store.mockExams[examId] || null;
 }
 
@@ -289,17 +331,17 @@ export function getStoredMockExamById(examId: string): StoredMockExam | null {
  */
 export async function getOrAdvanceWeeklyTournament(
   serverDb?: any,
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  idToken?: string | null
 ): Promise<{
   activeTournament: WeeklyNationalTournament;
   activePaper: StoredMockExam;
   archivedTournaments: WeeklyNationalTournament[];
 }> {
-  const store = loadStoreFromDisk();
-  await ensureStarterMockExamsSeeded(serverDb);
+  const store = getMemoryStore();
+  await ensureStarterMockExamsSeeded(serverDb, idToken);
 
   const schedule = getWatWeekSchedule(referenceDate);
-  let changed = false;
 
   // 1. Auto-archive any earlier week's tournaments that have passed
   for (const tourney of Object.values(store.tournaments)) {
@@ -307,7 +349,6 @@ export async function getOrAdvanceWeeklyTournament(
       if (tourney.status !== 'completed') {
         tourney.status = 'completed';
         tourney.updatedAt = nowIso();
-        changed = true;
       }
       if (!tourney.archivedToMockBank) {
         const archivePaper = buildWeeklyTournamentFallbackPaper({
@@ -324,12 +365,11 @@ export async function getOrAdvanceWeeklyTournament(
             weekKey: tourney.weekKey,
             orderIndex: Object.keys(store.mockExams).length + 1,
           };
-          await trySyncExamToFirestore(serverDb, store.mockExams[tourney.examPaperId]);
+          await trySyncExamToFirestore(serverDb, store.mockExams[tourney.examPaperId], idToken);
         }
         tourney.archivedToMockBank = true;
         tourney.updatedAt = nowIso();
-        await trySyncTournamentToFirestore(serverDb, tourney);
-        changed = true;
+        await trySyncTournamentToFirestore(serverDb, tourney, idToken);
       }
     }
   }
@@ -359,19 +399,15 @@ export async function getOrAdvanceWeeklyTournament(
       updatedAt: nowIso(),
     };
     store.tournaments[active.id] = active;
-    changed = true;
-    await trySyncTournamentToFirestore(serverDb, active);
+    await trySyncTournamentToFirestore(serverDb, active, idToken);
   } else if (active.status !== schedule.status) {
     active.status = schedule.status;
     active.startsAt = schedule.startsAt;
     active.endsAt = schedule.endsAt;
     active.updatedAt = nowIso();
-    changed = true;
+    await trySyncTournamentToFirestore(serverDb, active, idToken);
   }
 
-  // Build or fetch the unique exam paper for this active tournament
-  // Note: Active tournament paper is served to registered entrants immediately,
-  // and only added to `store.mockExams` bank once archived (at week end or by Super Admin).
   const activePaper: StoredMockExam =
     store.mockExams[active.examPaperId] ||
     buildWeeklyTournamentFallbackPaper({
@@ -381,9 +417,7 @@ export async function getOrAdvanceWeeklyTournament(
       title: active.title,
     });
 
-  if (changed) {
-    persistStoreToDisk();
-  }
+  touchMemoryStore();
 
   const archivedTournaments = Object.values(store.tournaments)
     .filter((t) => t.id !== active.id)
@@ -400,13 +434,33 @@ export function getTournamentRegistration(
   tournamentId: string,
   userId: string
 ): TournamentRegistrationRecord | null {
-  const store = loadStoreFromDisk();
+  const store = getMemoryStore();
   const key = `${tournamentId}__${userId}`;
   return store.registrations[key] || null;
 }
 
+export async function getTournamentRegistrationPersistent(
+  tournamentId: string,
+  userId: string,
+  idToken?: string | null
+): Promise<TournamentRegistrationRecord | null> {
+  const store = getMemoryStore();
+  const key = `${tournamentId}__${userId}`;
+  if (store.registrations[key]) return store.registrations[key];
+  if (idToken) {
+    const regId = `treg_${tournamentId}_${userId}`;
+    const remote = await fsRestGetDoc<TournamentRegistrationRecord>('tournamentRegistrations', regId, idToken);
+    if (remote) {
+      store.registrations[key] = remote;
+      return remote;
+    }
+  }
+  return null;
+}
+
 export async function recordTournamentRegistration(params: {
   serverDb?: any;
+  idToken?: string | null;
   tournamentId: string;
   userId: string;
   userName: string;
@@ -420,12 +474,14 @@ export async function recordTournamentRegistration(params: {
   tournament: WeeklyNationalTournament;
   alreadyRegistered: boolean;
 }> {
-  const store = loadStoreFromDisk();
-  const { activeTournament } = await getOrAdvanceWeeklyTournament(params.serverDb);
+  const store = getMemoryStore();
+  const { activeTournament } = await getOrAdvanceWeeklyTournament(params.serverDb, new Date(), params.idToken);
   const tournament = store.tournaments[params.tournamentId] || activeTournament;
   const key = `${tournament.id}__${params.userId}`;
 
-  const existing = store.registrations[key];
+  const existing =
+    store.registrations[key] ||
+    (await getTournamentRegistrationPersistent(tournament.id, params.userId, params.idToken));
   if (existing) {
     return { registration: existing, tournament, alreadyRegistered: true };
   }
@@ -445,26 +501,22 @@ export async function recordTournamentRegistration(params: {
   };
 
   store.registrations[key] = reg;
-  tournament.participantCount = Object.values(store.registrations).filter(
-    (r) => r.tournamentId === tournament.id
-  ).length;
+  tournament.participantCount = Math.max(
+    tournament.participantCount || 0,
+    Object.values(store.registrations).filter((r) => r.tournamentId === tournament.id).length
+  );
   tournament.updatedAt = nowIso();
-  persistStoreToDisk();
+  touchMemoryStore();
 
-  if (params.serverDb) {
-    try {
-      await setDoc(doc(params.serverDb, 'tournamentRegistrations', reg.id), reg);
-    } catch {
-      // Best-effort sync
-    }
-    await trySyncTournamentToFirestore(params.serverDb, tournament);
-  }
+  await trySyncRegistrationToFirestore(params.serverDb, reg, params.idToken);
+  await trySyncTournamentToFirestore(params.serverDb, tournament, params.idToken);
 
   return { registration: reg, tournament, alreadyRegistered: false };
 }
 
 export async function submitTournamentScore(params: {
   serverDb?: any;
+  idToken?: string | null;
   tournamentId: string;
   userId: string;
   userName: string;
@@ -477,11 +529,13 @@ export async function submitTournamentScore(params: {
   entry: WeeklyTournamentLeaderboardEntry;
   rank: number;
 }> {
-  const store = loadStoreFromDisk();
-  const { activeTournament } = await getOrAdvanceWeeklyTournament(params.serverDb);
+  const store = getMemoryStore();
+  const { activeTournament } = await getOrAdvanceWeeklyTournament(params.serverDb, new Date(), params.idToken);
   const tournament = store.tournaments[params.tournamentId] || activeTournament;
   const key = `${tournament.id}__${params.userId}`;
-  const reg = store.registrations[key];
+  const reg =
+    store.registrations[key] ||
+    (await getTournamentRegistrationPersistent(tournament.id, params.userId, params.idToken));
 
   const cleanScore = Math.max(0, Math.min(params.maxScore || 400, Math.round(params.score)));
   const cleanMax = Math.max(1, Math.round(params.maxScore || 400));
@@ -513,10 +567,11 @@ export async function submitTournamentScore(params: {
     reg.submittedScore = cleanScore;
     reg.timeTakenSeconds = cleanTime;
     reg.submittedAt = newEntry.submittedAt;
+    await trySyncRegistrationToFirestore(params.serverDb, reg, params.idToken);
   }
 
-  persistStoreToDisk();
-  await trySyncTournamentToFirestore(params.serverDb, tournament);
+  touchMemoryStore();
+  await trySyncTournamentToFirestore(params.serverDb, tournament, params.idToken);
 
   const rank = tournament.leaderboard.findIndex((e) => e.userId === params.userId) + 1;
   return { tournament, entry: newEntry, rank: rank > 0 ? rank : 1 };
@@ -524,6 +579,7 @@ export async function submitTournamentScore(params: {
 
 export async function updateTournamentPrizesByAdmin(params: {
   serverDb?: any;
+  idToken?: string | null;
   tournamentId?: string;
   adminEmail: string;
   title?: string;
@@ -533,8 +589,8 @@ export async function updateTournamentPrizesByAdmin(params: {
   prizeNote?: string;
   prizes?: Array<{ rankLabel: string; reward: string }>;
 }): Promise<WeeklyNationalTournament> {
-  const store = loadStoreFromDisk();
-  const { activeTournament } = await getOrAdvanceWeeklyTournament(params.serverDb);
+  const store = getMemoryStore();
+  const { activeTournament } = await getOrAdvanceWeeklyTournament(params.serverDb, new Date(), params.idToken);
   const tournament = (params.tournamentId && store.tournaments[params.tournamentId]) || activeTournament;
 
   if (typeof params.title === 'string' && params.title.trim()) {
@@ -564,8 +620,8 @@ export async function updateTournamentPrizesByAdmin(params: {
 
   tournament.prizeUpdatedBy = params.adminEmail;
   tournament.updatedAt = nowIso();
-  persistStoreToDisk();
-  await trySyncTournamentToFirestore(params.serverDb, tournament);
+  touchMemoryStore();
+  await trySyncTournamentToFirestore(params.serverDb, tournament, params.idToken);
 
   return tournament;
 }
@@ -576,10 +632,15 @@ export async function updateTournamentPrizesByAdmin(params: {
  */
 export async function archiveTournamentPaperToMockBank(params: {
   serverDb?: any;
+  idToken?: string | null;
   tournamentId?: string;
 }): Promise<{ tournament: WeeklyNationalTournament; archivedPaper: StoredMockExam }> {
-  const store = loadStoreFromDisk();
-  const { activeTournament, activePaper } = await getOrAdvanceWeeklyTournament(params.serverDb);
+  const store = getMemoryStore();
+  const { activeTournament, activePaper } = await getOrAdvanceWeeklyTournament(
+    params.serverDb,
+    new Date(),
+    params.idToken
+  );
   const tournament = (params.tournamentId && store.tournaments[params.tournamentId]) || activeTournament;
 
   let archivedPaper = store.mockExams[tournament.examPaperId];
@@ -607,13 +668,13 @@ export async function archiveTournamentPaperToMockBank(params: {
       createdAt: nowIso(),
     };
     store.mockExams[archivedPaper.id] = archivedPaper;
-    await trySyncExamToFirestore(params.serverDb, archivedPaper);
+    await trySyncExamToFirestore(params.serverDb, archivedPaper, params.idToken);
   }
 
   tournament.archivedToMockBank = true;
   tournament.updatedAt = nowIso();
-  persistStoreToDisk();
-  await trySyncTournamentToFirestore(params.serverDb, tournament);
+  touchMemoryStore();
+  await trySyncTournamentToFirestore(params.serverDb, tournament, params.idToken);
 
   return { tournament, archivedPaper };
 }

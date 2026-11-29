@@ -810,6 +810,27 @@ export interface VirtualClassroomSession {
   activeRole: 'student' | 'tutor';
 }
 
+export type ClassroomVideoQuality = 'audio-only' | '240p' | '480p';
+export type ClassroomLayoutMode = 'pip' | 'split' | 'video-stage';
+export type ClassroomConnectionState =
+  | 'connecting'
+  | 'waiting-for-peer'
+  | 'negotiating'
+  | 'connected'
+  | 'reconnecting'
+  | 'offline';
+
+export interface ClassroomPeerState {
+  peerId: string;
+  userId: string;
+  name: string;
+  role: 'student' | 'tutor';
+  micOn: boolean;
+  camOn: boolean;
+  quality: ClassroomVideoQuality;
+  joinedAt: string;
+}
+
 // ==========================================
 // PREPARE FOR EXAM (AI DAILY STUDY CALENDAR)
 // ==========================================

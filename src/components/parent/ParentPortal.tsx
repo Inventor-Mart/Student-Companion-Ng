@@ -41,6 +41,7 @@ import { ExamPrepUnlockModal } from '../student/exam-prep/ExamPrepUnlockModal';
 import { LinkedWard } from '../../types';
 import { playSound, toggleSoundMuted, getSoundMuted } from '../../utils/audioSynthesis';
 import { fetchLivePaystackConfig, clearPaystackConfigCache } from '../../utils/paystackConfig';
+import { getSuperAdminAuthHeader } from '../../services/otaService';
 
 type ParentTab = 'overview' | 'approvals' | 'community';
 type DetailSheet = 'wallet' | 'exam-prep' | 'championship' | 'academic' | 'transactions' | null;
@@ -257,9 +258,13 @@ export const ParentPortal: React.FC = () => {
     }
     setIsSavingKeys(true);
     try {
+      const authHeaders = await getSuperAdminAuthHeader();
       const res = await fetch('/api/paystack/save-keys', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders
+        },
         body: JSON.stringify({
           publicKey: cleanPub,
           secretKey: cleanSec,
@@ -270,12 +275,12 @@ export const ParentPortal: React.FC = () => {
       if (data.success) {
         playSound.correct();
         clearPaystackConfigCache();
-        setKeySaveMsg('Paystack Live gateway configuration updated successfully!');
+        setKeySaveMsg(data.message || 'Paystack Live gateway configuration applied successfully!');
         await fetchPaystackConfig(true);
         setTimeout(() => {
           setIsKeySettingsOpen(false);
           setKeySaveMsg('');
-        }, 1500);
+        }, 2200);
       } else {
         playSound.buzz();
         setKeySaveMsg(data.error || 'Failed to update gateway keys');
@@ -2072,10 +2077,14 @@ export const ParentPortal: React.FC = () => {
               </button>
             </div>
 
+            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-300 leading-relaxed">
+              Live secret keys are never saved to server disk or database. Changes here apply to the current running server instance; set <span className="font-mono text-lime-300">PAYSTACK_PUBLIC_KEY</span> and <span className="font-mono text-lime-300">PAYSTACK_SECRET_KEY</span> in Render Environment Variables for permanent persistence.
+            </div>
+
             {keySaveMsg && (
               <div
                 className={`p-2.5 rounded-xl text-xs font-bold border ${
-                  keySaveMsg.includes('successfully')
+                  keySaveMsg.includes('successfully') || keySaveMsg.includes('applied')
                     ? 'bg-[#84CC16]/20 border-[#84CC16] text-lime-200'
                     : 'bg-[#FF5B00]/20 border-[#FF5B00] text-orange-200'
                 }`}

@@ -1,4 +1,3 @@
-import fs from 'fs';
 import crypto from 'crypto';
 import {
   collection,
@@ -7,6 +6,10 @@ import {
   setDoc,
   type Firestore
 } from 'firebase/firestore/lite';
+import {
+  fsRestListDocs,
+  fsRestSetDoc
+} from './serverFirestoreRest';
 import {
   AUTHORIZED_SUPER_ADMINS,
   findActiveBlock,
@@ -21,8 +24,9 @@ import {
   repairSpecificTutorRecord
 } from './src/utils/nigerianSubjects';
 
-const USER_DIRECTORY_PATH = '/tmp/sc-user-directory.json';
-const OTP_CHALLENGES_PATH = '/tmp/sc-otp-challenges.json';
+const OTP_SIGNING_SECRET =
+  String(process.env.OTP_SIGNING_SECRET || process.env.ADMIN_SESSION_SECRET || '').trim() ||
+  crypto.randomBytes(32).toString('hex');
 
 const VALID_ROLES = ['student', 'parent', 'tutor', 'admin', 'growth_partner', 'school_admin'] as const;
 const VALID_CLASS_LEVELS = [
@@ -129,75 +133,45 @@ interface OtpStoreFile {
 const directoryUsers: Record<string, ServerRegisteredUser> = {};
 const otpChallenges: Record<string, OtpChallengeRecord> = {};
 
-function loadDirectoryStore(): void {
-  try {
-    if (fs.existsSync(USER_DIRECTORY_PATH)) {
-      const raw = JSON.parse(fs.readFileSync(USER_DIRECTORY_PATH, 'utf8')) as Partial<DirectoryStoreFile>;
-      if (raw && raw.users && typeof raw.users === 'object') {
-        let repairedAny = false;
-        for (const [id, rec] of Object.entries(raw.users)) {
-          if (rec && typeof rec === 'object' && rec.id) {
-            const repaired = repairSpecificTutorRecord(rec);
-            directoryUsers[id] = repaired.user;
-            if (repaired.changed) repairedAny = true;
-          }
-        }
-        if (repairedAny) {
-          saveDirectoryStore();
-        }
-      }
-    }
-  } catch {
-    // Start clean if disk file unreadable
-  }
-}
-
+// Stateless memory-only cache hooks (zero local disk writes; Cloud Firestore is the permanent source of truth)
 function saveDirectoryStore(): void {
-  try {
-    const payload: DirectoryStoreFile = {
-      users: directoryUsers,
-      updatedAt: new Date().toISOString()
-    };
-    fs.writeFileSync(USER_DIRECTORY_PATH, JSON.stringify(payload), 'utf8');
-  } catch {
-    // Non-fatal on ephemeral fs restrictions
-  }
-}
-
-function loadOtpStore(): void {
-  try {
-    if (fs.existsSync(OTP_CHALLENGES_PATH)) {
-      const raw = JSON.parse(fs.readFileSync(OTP_CHALLENGES_PATH, 'utf8')) as Partial<OtpStoreFile>;
-      if (raw && raw.challenges && typeof raw.challenges === 'object') {
-        const now = Date.now();
-        for (const [k, v] of Object.entries(raw.challenges)) {
-          if (v && Number(v.expiresAtMs) > now) {
-            otpChallenges[k] = v;
-          }
-        }
-      }
-    }
-  } catch {
-    // Non-fatal
-  }
+  // No-op on disk
 }
 
 function saveOtpStore(): void {
-  try {
-    const now = Date.now();
-    for (const key of Object.keys(otpChallenges)) {
-      if (!otpChallenges[key] || otpChallenges[key].expiresAtMs <= now) {
-        delete otpChallenges[key];
-      }
+  const now = Date.now();
+  for (const key of Object.keys(otpChallenges)) {
+    if (!otpChallenges[key] || otpChallenges[key].expiresAtMs <= now) {
+      delete otpChallenges[key];
     }
-    fs.writeFileSync(OTP_CHALLENGES_PATH, JSON.stringify({ challenges: otpChallenges }), 'utf8');
-  } catch {
-    // Non-fatal
   }
 }
 
-loadDirectoryStore();
-loadOtpStore();
+export async function hydrateDirectoryUsersFromFirestore(idToken?: string | null): Promise<void> {
+  if (!idToken) return;
+  const docs = await fsRestListDocs<Record<string, any>>('users', idToken, 400);
+  for (const raw of docs) {
+    const { _docId, ...rest } = raw as any;
+    const id = String(rest.id || _docId || '').trim();
+    if (!id) continue;
+    const repaired = repairSpecificTutorRecord({ ...rest, id });
+    if (repaired.user?.id) {
+      directoryUsers[repaired.user.id] = {
+        ...repaired.user,
+        directorySource: 'firestore',
+      };
+    }
+  }
+}
+
+export async function syncDirectoryUserToFirestore(
+  user: ServerRegisteredUser,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken || !user?.id) return false;
+  const payload = toFirestoreUserAccountPayload(user);
+  return fsRestSetDoc('users', user.id, payload, idToken, { merge: true });
+}
 
 export function sanitizeDirectoryDocId(raw: unknown, fallbackPrefix = 'usr'): string {
   const cleaned = String(raw || '')
@@ -673,81 +647,201 @@ function hashOtpCode(email: string, code: string): string {
     .digest('hex');
 }
 
+function signStatelessOtpChallenge(payload: {
+  email: string;
+  purpose: 'signup' | 'login';
+  codeHash: string;
+  expiresAtMs: number;
+}): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', OTP_SIGNING_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `scotp.${encoded}.${sig}`;
+}
+
+function verifyStatelessOtpChallengeToken(
+  token: string,
+  expectedEmail: string,
+  expectedCode: string,
+  expectedPurpose: 'signup' | 'login'
+): { valid: boolean; error?: string } | null {
+  const clean = String(token || '').trim();
+  if (!clean.startsWith('scotp.')) return null;
+  const parts = clean.split('.');
+  if (parts.length !== 3) return { valid: false, error: 'Invalid verification token format.' };
+  const [, encoded, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', OTP_SIGNING_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return { valid: false, error: 'Verification session signature mismatch. Please request a fresh 6-digit code.' };
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      email?: string;
+      purpose?: string;
+      codeHash?: string;
+      expiresAtMs?: number;
+    };
+    if (
+      String(payload.email || '').toLowerCase() !== expectedEmail ||
+      payload.purpose !== expectedPurpose
+    ) {
+      return { valid: false, error: 'Verification code does not match this email address.' };
+    }
+    if (Date.now() > Number(payload.expiresAtMs || 0)) {
+      return { valid: false, error: 'This 6-digit verification code has expired. Please request a new code.' };
+    }
+    const providedHash = Buffer.from(hashOtpCode(expectedEmail, expectedCode), 'utf8');
+    const tokenHash = Buffer.from(String(payload.codeHash || ''), 'utf8');
+    if (providedHash.length !== tokenHash.length || !crypto.timingSafeEqual(providedHash, tokenHash)) {
+      return { valid: false, error: 'Invalid 6-digit verification code. Please check your inbox and try again.' };
+    }
+    return { valid: true };
+  } catch {
+    return { valid: false, error: 'Verification token could not be decoded. Please request a fresh code.' };
+  }
+}
+
 export function recordEmailOtpChallenge(
   email: string,
   code: string,
   purpose: 'signup' | 'login'
-): void {
+): string {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanCode = String(code || '').trim();
-  if (!cleanEmail || !cleanCode) return;
+  if (!cleanEmail || !cleanCode) return '';
 
   const key = `${purpose}:${cleanEmail}`;
   const now = Date.now();
+  const expiresAtMs = now + 10 * 60 * 1000;
+  const codeHash = hashOtpCode(cleanEmail, cleanCode);
+
   otpChallenges[key] = {
     email: cleanEmail,
     purpose,
-    codeHash: hashOtpCode(cleanEmail, cleanCode),
-    expiresAtMs: now + 10 * 60 * 1000,
+    codeHash,
+    expiresAtMs,
     attempts: 0,
     createdAtMs: now
   };
   saveOtpStore();
+
+  return signStatelessOtpChallenge({
+    email: cleanEmail,
+    purpose,
+    codeHash,
+    expiresAtMs,
+  });
+}
+
+const consumedOtpTokenSignatures = new Map<string, number>();
+
+function pruneConsumedOtpTokens(): void {
+  const now = Date.now();
+  for (const [sig, exp] of consumedOtpTokenSignatures.entries()) {
+    if (exp <= now) consumedOtpTokenSignatures.delete(sig);
+  }
 }
 
 export function verifyEmailOtpChallenge(
   email: string,
   code: string,
-  purpose: 'signup' | 'login'
+  purpose: 'signup' | 'login',
+  challengeToken?: string
 ): { valid: boolean; error?: string } {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanCode = String(code || '').trim();
   const key = `${purpose}:${cleanEmail}`;
   const rec = otpChallenges[key];
-  if (!rec) {
-    return {
-      valid: false,
-      error: 'No active verification code was found for this email. Please request a fresh 6-digit code.'
-    };
+
+  // If a challengeToken is explicitly supplied, validate its integrity & single-use status first
+  let tokenSigKey = '';
+  if (challengeToken) {
+    pruneConsumedOtpTokens();
+    const parts = String(challengeToken).trim().split('.');
+    tokenSigKey = parts.length === 3 ? parts[2] : '';
+    if (tokenSigKey && consumedOtpTokenSignatures.has(tokenSigKey)) {
+      return {
+        valid: false,
+        error: 'This 6-digit verification code has already been used. Please request a fresh code.'
+      };
+    }
+    const tokenCheck = verifyStatelessOtpChallengeToken(challengeToken, cleanEmail, cleanCode, purpose);
+    if (!tokenCheck || !tokenCheck.valid) {
+      if (rec) {
+        rec.attempts += 1;
+        saveOtpStore();
+      }
+      return {
+        valid: false,
+        error: tokenCheck?.error || 'Invalid or tampered verification challenge. Please request a fresh code.'
+      };
+    }
   }
-  if (Date.now() > rec.expiresAtMs) {
+
+  // If in-memory record exists on this instance, verify with brute-force attempt tracking
+  if (rec) {
+    if (Date.now() > rec.expiresAtMs) {
+      delete otpChallenges[key];
+      saveOtpStore();
+      return {
+        valid: false,
+        error: 'This 6-digit verification code has expired. Please request a new code.'
+      };
+    }
+    if (rec.attempts >= 5) {
+      delete otpChallenges[key];
+      saveOtpStore();
+      return {
+        valid: false,
+        error: 'Too many incorrect verification code attempts. Please request a fresh code.'
+      };
+    }
+
+    const expectedBuf = Buffer.from(rec.codeHash, 'utf8');
+    const providedBuf = Buffer.from(hashOtpCode(cleanEmail, cleanCode), 'utf8');
+    const isMatch =
+      expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+    if (!isMatch) {
+      rec.attempts += 1;
+      saveOtpStore();
+      const remaining = Math.max(0, 5 - rec.attempts);
+      return {
+        valid: false,
+        error:
+          remaining > 0
+            ? `Invalid 6-digit verification code (${remaining} attempt(s) remaining).`
+            : 'Too many invalid attempts. Please request a new 6-digit code.'
+      };
+    }
+
     delete otpChallenges[key];
     saveOtpStore();
-    return {
-      valid: false,
-      error: 'This 6-digit verification code has expired. Please request a new code.'
-    };
-  }
-  if (rec.attempts >= 5) {
-    delete otpChallenges[key];
-    saveOtpStore();
-    return {
-      valid: false,
-      error: 'Too many incorrect verification code attempts. Please request a fresh code.'
-    };
+    if (tokenSigKey) {
+      consumedOtpTokenSignatures.set(tokenSigKey, Date.now() + 15 * 60 * 1000);
+    }
+    return { valid: true };
   }
 
-  const expectedBuf = Buffer.from(rec.codeHash, 'utf8');
-  const providedBuf = Buffer.from(hashOtpCode(cleanEmail, cleanCode), 'utf8');
-  const isMatch =
-    expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
-
-  if (!isMatch) {
-    rec.attempts += 1;
-    saveOtpStore();
-    const remaining = Math.max(0, 5 - rec.attempts);
-    return {
-      valid: false,
-      error:
-        remaining > 0
-          ? `Invalid 6-digit verification code (${remaining} attempt(s) remaining).`
-          : 'Too many invalid attempts. Please request a new 6-digit code.'
-    };
+  // Stateless fallback: survives Render container restarts between OTP send and verify!
+  if (challengeToken) {
+    if (tokenSigKey) {
+      consumedOtpTokenSignatures.set(tokenSigKey, Date.now() + 15 * 60 * 1000);
+    }
+    return { valid: true };
   }
 
-  delete otpChallenges[key];
-  saveOtpStore();
-  return { valid: true };
+  return {
+    valid: false,
+    error: 'No active verification code was found for this email. Please request a fresh 6-digit code.'
+  };
 }
 
 export async function harvestAllDirectoryUsers(params: {

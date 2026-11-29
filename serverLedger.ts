@@ -1,11 +1,12 @@
-import fs from 'fs';
 import crypto from 'crypto';
 import type { Request } from 'express';
 import firebaseConfig from './firebase-applet-config.json';
 import { AUTHORIZED_SUPER_ADMINS } from './serverSecurity';
-
-const AUTHORITATIVE_LEDGER_PATH = '/tmp/sc-authoritative-ledger.json';
-const AI_COACH_QUOTA_PATH = '/tmp/sc-ai-coach-quota.json';
+import {
+  fsRestGetDoc,
+  fsRestListDocs,
+  fsRestSetDoc,
+} from './serverFirestoreRest';
 
 export interface VerifiedAuthUser {
   uid: string;
@@ -110,57 +111,189 @@ const ledgerState: AuthoritativeLedgerState = {
 
 const aiCoachQuotaStore: Record<string, AiCoachQuotaEntry> = {};
 
-function loadLedgerFromDisk(): void {
-  try {
-    if (fs.existsSync(AUTHORITATIVE_LEDGER_PATH)) {
-      const raw = JSON.parse(fs.readFileSync(AUTHORITATIVE_LEDGER_PATH, 'utf8'));
-      if (raw && typeof raw === 'object') {
-        if (raw.students && typeof raw.students === 'object') ledgerState.students = raw.students;
-        if (raw.wallets && typeof raw.wallets === 'object') ledgerState.wallets = raw.wallets;
-        if (raw.termlyDrills && typeof raw.termlyDrills === 'object') ledgerState.termlyDrills = raw.termlyDrills;
-        if (raw.certificateDrills && typeof raw.certificateDrills === 'object') ledgerState.certificateDrills = raw.certificateDrills;
-        if (raw.schoolSubscriptions && typeof raw.schoolSubscriptions === 'object') {
-          ledgerState.schoolSubscriptions = raw.schoolSubscriptions;
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[Ledger] Could not load authoritative ledger:', err);
-  }
-
-  try {
-    if (fs.existsSync(AI_COACH_QUOTA_PATH)) {
-      const rawQuota = JSON.parse(fs.readFileSync(AI_COACH_QUOTA_PATH, 'utf8'));
-      if (rawQuota && typeof rawQuota === 'object') {
-        for (const [k, v] of Object.entries(rawQuota)) {
-          if (v && typeof v === 'object') {
-            aiCoachQuotaStore[k] = v as AiCoachQuotaEntry;
-          }
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[Ledger] Could not load AI coach quota store:', err);
-  }
-}
-
+// Stateless memory-only cache flush hooks (zero local disk writes; Firestore is the permanent source of truth)
 export function saveAuthoritativeLedger(): void {
-  try {
-    fs.writeFileSync(AUTHORITATIVE_LEDGER_PATH, JSON.stringify(ledgerState), 'utf8');
-  } catch (err) {
-    console.warn('[Ledger] Could not save authoritative ledger:', err);
-  }
+  // No-op on disk: mutations persist directly to Cloud Firestore via sync*ToFirestore helpers
 }
 
 export function saveAiCoachQuotaStore(): void {
-  try {
-    fs.writeFileSync(AI_COACH_QUOTA_PATH, JSON.stringify(aiCoachQuotaStore), 'utf8');
-  } catch (err) {
-    console.warn('[Ledger] Could not save AI coach quota store:', err);
-  }
+  // No-op on disk: quotas persist directly to Cloud Firestore `aiCoachUsage` collection
 }
 
-loadLedgerFromDisk();
+export async function hydrateStudentLedgerFromFirestore(
+  studentId: string,
+  idToken?: string | null
+): Promise<VerifiedStudentLedgerEntry> {
+  const entry = getOrInitStudentLedger(studentId);
+  if (!idToken) return entry;
+  const remote = await fsRestGetDoc<Record<string, any>>('students', entry.studentId, idToken);
+  if (remote) {
+    entry.isSubscribed = Boolean(remote.isSubscribed ?? entry.isSubscribed);
+    if (remote.subscriptionPlan) entry.subscriptionPlan = remote.subscriptionPlan;
+    if (remote.subscriptionTier) entry.subscriptionTier = remote.subscriptionTier;
+    if (remote.subscribedUntil !== undefined) entry.subscribedUntil = remote.subscribedUntil;
+    if (remote.termExpiresAt !== undefined) entry.termExpiresAt = remote.termExpiresAt;
+    if (remote.lastSubscribedAt !== undefined) entry.lastSubscribedAt = remote.lastSubscribedAt;
+    if (remote.lastPaymentReference !== undefined) entry.lastPaymentReference = remote.lastPaymentReference;
+    if (remote.addOns && typeof remote.addOns === 'object') {
+      entry.addOns = { ...entry.addOns, ...remote.addOns };
+    }
+    if (typeof remote.xp === 'number') entry.xp = Math.max(entry.xp, remote.xp);
+    if (typeof remote.rank === 'string') entry.rank = remote.rank;
+    if (typeof remote.streakDays === 'number') entry.streakDays = Math.max(entry.streakDays, remote.streakDays);
+    if (typeof remote.uniformVerified === 'boolean') entry.uniformVerified = remote.uniformVerified;
+    entry.updatedAt = new Date().toISOString();
+  }
+  return entry;
+}
+
+export async function syncStudentLedgerToFirestore(
+  entry: VerifiedStudentLedgerEntry,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken) return false;
+  return fsRestSetDoc(
+    'students',
+    entry.studentId,
+    {
+      isSubscribed: entry.isSubscribed,
+      subscriptionPlan: entry.subscriptionPlan,
+      subscriptionTier: entry.subscriptionTier,
+      subscribedUntil: entry.subscribedUntil,
+      termExpiresAt: entry.termExpiresAt,
+      lastSubscribedAt: entry.lastSubscribedAt,
+      lastPaymentReference: entry.lastPaymentReference,
+      addOns: entry.addOns,
+      xp: entry.xp,
+      rank: entry.rank,
+      streakDays: entry.streakDays,
+    },
+    idToken,
+    { merge: true }
+  );
+}
+
+export async function hydrateWalletLedgerFromFirestore(
+  userId: string,
+  idToken?: string | null
+): Promise<VerifiedWalletLedgerEntry> {
+  const wallet = getOrInitWalletLedger(userId);
+  if (!idToken) return wallet;
+  const remoteWallet = await fsRestGetDoc<Record<string, any>>('parentWallets', wallet.userId, idToken);
+  if (remoteWallet) {
+    if (typeof remoteWallet.balanceNaira === 'number') {
+      wallet.balanceNaira = remoteWallet.balanceNaira;
+    }
+    if (typeof remoteWallet.totalFunded === 'number') {
+      wallet.totalFunded = remoteWallet.totalFunded;
+    }
+    if (typeof remoteWallet.lastFundedAt === 'string') wallet.lastFundedAt = remoteWallet.lastFundedAt;
+    if (typeof remoteWallet.lastPaymentReference === 'string') {
+      wallet.lastPaymentReference = remoteWallet.lastPaymentReference;
+    }
+    if (typeof remoteWallet.updatedAt === 'string') wallet.updatedAt = remoteWallet.updatedAt;
+  }
+  const remoteTxs = await fsRestListDocs<VerifiedWalletTx>(`parentWallets/${wallet.userId}/transactions`, idToken, 100);
+  if (remoteTxs.length > 0) {
+    const merged = new Map<string, VerifiedWalletTx>();
+    for (const tx of remoteTxs) {
+      const { _docId, ...rest } = tx as any;
+      const id = rest.id || _docId;
+      merged.set(id, { ...rest, id });
+    }
+    for (const tx of wallet.transactions) {
+      if (!merged.has(tx.id)) merged.set(tx.id, tx);
+    }
+    wallet.transactions = Array.from(merged.values())
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+      .slice(0, 200);
+  }
+  return wallet;
+}
+
+export async function syncWalletLedgerToFirestore(
+  wallet: VerifiedWalletLedgerEntry,
+  latestTx?: VerifiedWalletTx | null,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken) return false;
+  const okWallet = await fsRestSetDoc(
+    'parentWallets',
+    wallet.userId,
+    {
+      userId: wallet.userId,
+      balanceNaira: wallet.balanceNaira,
+      totalFunded: wallet.totalFunded,
+      ...(wallet.lastFundedAt ? { lastFundedAt: wallet.lastFundedAt } : {}),
+      ...(wallet.lastPaymentReference ? { lastPaymentReference: wallet.lastPaymentReference } : {}),
+      updatedAt: wallet.updatedAt,
+    },
+    idToken,
+    { merge: true }
+  );
+  if (latestTx) {
+    await fsRestSetDoc(
+      `parentWallets/${wallet.userId}/transactions`,
+      latestTx.id,
+      latestTx,
+      idToken
+    );
+  }
+  return okWallet;
+}
+
+export async function hydrateAiCoachQuotaFromFirestore(
+  usageId: string,
+  idToken?: string | null
+): Promise<AiCoachQuotaEntry | null> {
+  if (aiCoachQuotaStore[usageId]) return aiCoachQuotaStore[usageId];
+  if (!idToken) return null;
+  const remote = await fsRestGetDoc<Record<string, any>>('aiCoachUsage', usageId, idToken);
+  if (remote && typeof remote.count === 'number') {
+    const entry: AiCoachQuotaEntry = {
+      count: Number(remote.count) || 0,
+      lastPromptAtMs: Number(remote.lastPromptAtMs) || Date.now(),
+      planType: (remote.planType as any) || 'addon',
+      dateWat: String(remote.dateWat || ''),
+      studentId: String(remote.studentId || ''),
+    };
+    aiCoachQuotaStore[usageId] = entry;
+    return entry;
+  }
+  return null;
+}
+
+export async function syncAiCoachQuotaToFirestore(
+  usageId: string,
+  entry: AiCoachQuotaEntry,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken) return false;
+  return fsRestSetDoc(
+    'aiCoachUsage',
+    usageId,
+    {
+      id: usageId,
+      studentId: entry.studentId,
+      dateWat: entry.dateWat,
+      count: entry.count,
+      planType: entry.planType,
+      lastPromptAtMs: entry.lastPromptAtMs,
+      updatedAt: new Date().toISOString(),
+    },
+    idToken,
+    { merge: true }
+  );
+}
+
+export async function syncSchoolSubscriptionToFirestore(
+  subId: string,
+  data: Record<string, any>,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken) return false;
+  return fsRestSetDoc('school_subscriptions', subId, data, idToken, { merge: true });
+}
 
 export const LEDGER_DAILY_XP_CAP = 600;
 
