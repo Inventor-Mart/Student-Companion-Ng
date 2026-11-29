@@ -40,7 +40,9 @@ import {
 } from './serverSecurity';
 import {
   attachClassroomWebSocketServer,
-  getClassroomIceServers
+  resolveClassroomIceConfig,
+  getClassroomTurnStatus,
+  checkClassroomIceRateLimit
 } from './serverClassroomSync';
 import {
   upsertServerUser,
@@ -152,7 +154,13 @@ const isExpectedServerFirestoreLock = (err: any): boolean => {
 
 // Health check endpoints for platform probes and control plane
 app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', uptime: process.uptime() }));
-app.get('/api/health', (_req, res) => res.status(200).json({ status: 'ok', uptime: process.uptime() }));
+app.get('/api/health', (_req, res) =>
+  res.status(200).json({
+    status: 'ok',
+    uptime: process.uptime(),
+    turn: getClassroomTurnStatus(),
+  })
+);
 
 // Global Security Middleware (IP / Device Fingerprint Blocking & Sliding-Window Rate Limiting)
 app.use('/api', (req, res, next) => {
@@ -9783,12 +9791,47 @@ app.post('/api/admin/tournaments/archive-to-bank', async (req, res) => {
   }
 });
 
-// Virtual Classroom WebRTC ICE server configuration (STUN + optional TURN)
-app.get('/api/classroom/ice-config', (_req, res) => {
-  res.json({
-    success: true,
-    iceServers: getClassroomIceServers(),
-  });
+// Virtual Classroom WebRTC ICE server configuration (Cloudflare Realtime TURN primary + Metered fallback)
+app.get('/api/classroom/ice-config', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, private');
+
+  const verifiedUser = await verifyFirebaseBearerToken(req, verifyAdminHmacToken);
+  if (!verifiedUser) {
+    return res.status(401).json({
+      success: false,
+      error: 'Active signed-in session required to access live classroom relay servers.',
+    });
+  }
+
+  const clientIp = extractClientIp(req);
+  const rateCheck = checkClassroomIceRateLimit(verifiedUser.uid, clientIp);
+  if (!rateCheck.allowed) {
+    if (rateCheck.retryAfterSeconds) {
+      res.setHeader('Retry-After', String(rateCheck.retryAfterSeconds));
+    }
+    return res.status(429).json({
+      success: false,
+      error: 'Too many classroom relay requests. Please wait a moment and try again.',
+      retryAfterSeconds: rateCheck.retryAfterSeconds || 60,
+    });
+  }
+
+  try {
+    const config = await resolveClassroomIceConfig(verifiedUser.uid);
+    return res.json({
+      success: true,
+      provider: config.provider,
+      ttlSeconds: config.ttlSeconds,
+      fallbackUsed: config.fallbackUsed,
+      iceServers: config.iceServers,
+    });
+  } catch (err: any) {
+    console.error('[Classroom ICE Config Error]:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      error: 'Unable to resolve classroom relay configuration.',
+    });
+  }
 });
 
 // Vite Middleware for Dev or Static Files for Prod

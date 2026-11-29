@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { auth } from '../lib/firebase';
+import { getSuperAdminAuthHeader } from '../services/otaService';
 import type {
   BoardStickerNote,
   ClassroomChatMessage,
@@ -62,6 +64,7 @@ export interface UseLiveClassroomRTCResult {
 }
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
@@ -754,7 +757,30 @@ export function useLiveClassroomRTC(options: UseLiveClassroomRTCOptions): UseLiv
 
     const boot = async () => {
       try {
-        const res = await fetch('/api/classroom/ice-config', { cache: 'no-store' });
+        if (typeof (auth as any)?.authStateReady === 'function') {
+          await Promise.race([
+            (auth as any).authStateReady(),
+            new Promise((resolve) => window.setTimeout(resolve, 1500)),
+          ]).catch(() => undefined);
+        }
+
+        const authHeaders = await getSuperAdminAuthHeader();
+        let res = await fetch('/api/classroom/ice-config', {
+          cache: 'no-store',
+          headers: authHeaders,
+        });
+
+        // If the cached ID token just expired, force-refresh once and retry cleanly
+        if (res.status === 401 && auth.currentUser) {
+          const freshToken = await auth.currentUser.getIdToken(true).catch(() => '');
+          if (freshToken) {
+            res = await fetch('/api/classroom/ice-config', {
+              cache: 'no-store',
+              headers: { Authorization: `Bearer ${freshToken}` },
+            });
+          }
+        }
+
         if (res.ok) {
           const json = await res.json();
           if (!cancelled && Array.isArray(json?.iceServers) && json.iceServers.length > 0) {
@@ -762,7 +788,7 @@ export function useLiveClassroomRTC(options: UseLiveClassroomRTCOptions): UseLiv
           }
         }
       } catch {
-        // Public Google STUN fallback already configured
+        // Public Cloudflare/Google STUN fallback already configured
       }
       if (!cancelled) {
         connectWebSocket();

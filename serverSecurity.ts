@@ -1210,6 +1210,9 @@ export class SecurityService {
       if (path.startsWith('/paystack/verify-payment') || path.startsWith('/partners/withdraw')) {
         bucket = 'finance';
         maxReq = 12;
+      } else if (path.startsWith('/classroom/ice-config')) {
+        bucket = 'classroom_turn';
+        maxReq = 15;
       } else if (path.startsWith('/gemini/') || path.startsWith('/send-verification-code')) {
         bucket = 'compute';
         maxReq = 30;

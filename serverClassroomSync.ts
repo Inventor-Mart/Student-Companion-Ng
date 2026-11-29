@@ -52,28 +52,301 @@ export interface ClassroomIceServer {
   credential?: string;
 }
 
-export function getClassroomIceServers(): ClassroomIceServer[] {
-  const servers: ClassroomIceServer[] = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-  ];
+export type ClassroomTurnProvider = 'cloudflare' | 'metered_fallback' | 'stun_only';
 
+export interface ClassroomIceConfigResult {
+  iceServers: ClassroomIceServer[];
+  provider: ClassroomTurnProvider;
+  ttlSeconds: number;
+  fallbackUsed: boolean;
+  cached?: boolean;
+}
+
+export interface ClassroomTurnStatus {
+  primaryProvider: 'cloudflare' | 'metered' | 'stun_only';
+  cloudflareConfigured: boolean;
+  meteredFallbackConfigured: boolean;
+  ttlSeconds: number;
+}
+
+const DEFAULT_CLOUDFLARE_TURN_TTL_SECONDS = 14400; // 4 hours
+const MIN_CLOUDFLARE_TURN_TTL_SECONDS = 300; // 5 minutes
+const MAX_CLOUDFLARE_TURN_TTL_SECONDS = 86400; // 24 hours
+const CLOUDFLARE_TURN_FETCH_TIMEOUT_MS = 5000;
+const USER_ICE_CACHE_TTL_MS = 60_000; // 60s anti-burst cache per verified user
+const MAX_ICE_CACHE_ENTRIES = 500;
+
+const ICE_RATE_WINDOW_MS = 60_000;
+const ICE_MAX_REQ_PER_USER_PER_MIN = 10;
+const ICE_MAX_REQ_PER_IP_PER_MIN = 20;
+
+const userIceCache = new Map<string, { expiresAt: number; result: ClassroomIceConfigResult }>();
+const iceUserRateWindow = new Map<string, number[]>();
+const iceIpRateWindow = new Map<string, number[]>();
+
+const BASELINE_STUN_SERVERS: ClassroomIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+];
+
+export function getConfiguredCloudflareTurnTtl(): number {
+  const raw = Number(process.env.CLOUDFLARE_TURN_TTL_SECONDS);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_CLOUDFLARE_TURN_TTL_SECONDS;
+  }
+  return Math.min(
+    MAX_CLOUDFLARE_TURN_TTL_SECONDS,
+    Math.max(MIN_CLOUDFLARE_TURN_TTL_SECONDS, Math.round(raw))
+  );
+}
+
+function getCloudflareTurnCredentials(): { keyId: string; apiToken: string } | null {
+  const keyId = String(process.env.CLOUDFLARE_TURN_KEY_ID || '').trim();
+  const apiToken = String(process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim();
+  if (!keyId || !apiToken) return null;
+  return { keyId, apiToken };
+}
+
+function getStaticTurnServer(): ClassroomIceServer | null {
   const turnUrl = String(process.env.TURN_SERVER_URL || '').trim();
+  if (!turnUrl) return null;
   const turnUsername = String(process.env.TURN_USERNAME || '').trim();
   const turnCredential = String(process.env.TURN_CREDENTIAL || '').trim();
+  const parsedUrls = turnUrl.includes(',')
+    ? turnUrl.split(',').map((u) => u.trim()).filter(Boolean)
+    : turnUrl;
+  if (Array.isArray(parsedUrls) && parsedUrls.length === 0) return null;
+  return {
+    urls: parsedUrls,
+    ...(turnUsername ? { username: turnUsername } : {}),
+    ...(turnCredential ? { credential: turnCredential } : {}),
+  };
+}
 
-  if (turnUrl) {
-    servers.push({
-      urls: turnUrl.includes(',')
-        ? turnUrl.split(',').map((u) => u.trim()).filter(Boolean)
-        : turnUrl,
-      ...(turnUsername ? { username: turnUsername } : {}),
-      ...(turnCredential ? { credential: turnCredential } : {}),
-    });
+export function getClassroomTurnStatus(): ClassroomTurnStatus {
+  const cloudflareConfigured = Boolean(getCloudflareTurnCredentials());
+  const meteredFallbackConfigured = Boolean(getStaticTurnServer());
+  return {
+    primaryProvider: cloudflareConfigured
+      ? 'cloudflare'
+      : meteredFallbackConfigured
+      ? 'metered'
+      : 'stun_only',
+    cloudflareConfigured,
+    meteredFallbackConfigured,
+    ttlSeconds: getConfiguredCloudflareTurnTtl(),
+  };
+}
+
+export function getClassroomIceServers(): ClassroomIceServer[] {
+  const servers: ClassroomIceServer[] = BASELINE_STUN_SERVERS.map((s) => ({ ...s }));
+  const staticTurn = getStaticTurnServer();
+  if (staticTurn) {
+    servers.push(staticTurn);
+  }
+  return servers;
+}
+
+function isValidIceUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const clean = url.trim().toLowerCase();
+  return clean.startsWith('stun:') || clean.startsWith('turn:') || clean.startsWith('turns:');
+}
+
+function normalizeCloudflareIceServers(raw: unknown): ClassroomIceServer[] {
+  if (!raw) return [];
+  const entries = Array.isArray(raw) ? raw : [raw];
+  const normalized: ClassroomIceServer[] = [];
+
+  for (const item of entries) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Record<string, unknown>;
+    let cleanUrls: string | string[] | null = null;
+    if (typeof candidate.urls === 'string' && isValidIceUrl(candidate.urls)) {
+      cleanUrls = candidate.urls.trim();
+    } else if (Array.isArray(candidate.urls)) {
+      const filtered = candidate.urls.filter(isValidIceUrl).map((u) => u.trim());
+      if (filtered.length > 0) cleanUrls = filtered;
+    }
+    if (!cleanUrls) continue;
+
+    const entry: ClassroomIceServer = { urls: cleanUrls };
+    if (typeof candidate.username === 'string' && candidate.username.trim()) {
+      entry.username = candidate.username.trim();
+    }
+    if (typeof candidate.credential === 'string' && candidate.credential.trim()) {
+      entry.credential = candidate.credential.trim();
+    }
+    normalized.push(entry);
   }
 
-  return servers;
+  return normalized;
+}
+
+function recordSlidingWindow(
+  map: Map<string, number[]>,
+  key: string,
+  maxReq: number,
+  now: number
+): { allowed: boolean; retryAfterSeconds: number } {
+  const existing = (map.get(key) || []).filter((ts) => now - ts < ICE_RATE_WINDOW_MS);
+  if (existing.length >= maxReq) {
+    const oldest = existing[0] || now;
+    const retryMs = Math.max(1000, ICE_RATE_WINDOW_MS - (now - oldest));
+    map.set(key, existing);
+    return { allowed: false, retryAfterSeconds: Math.ceil(retryMs / 1000) };
+  }
+  existing.push(now);
+  map.set(key, existing);
+
+  if (map.size > 1000) {
+    for (const [k, list] of map.entries()) {
+      const fresh = list.filter((ts) => now - ts < ICE_RATE_WINDOW_MS);
+      if (fresh.length === 0) map.delete(k);
+      else map.set(k, fresh);
+    }
+  }
+
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+export function checkClassroomIceRateLimit(
+  userKey: string,
+  ipKey: string
+): { allowed: boolean; retryAfterSeconds?: number; scope?: 'user' | 'ip' } {
+  const now = Date.now();
+  const userCheck = recordSlidingWindow(
+    iceUserRateWindow,
+    `u:${userKey}`,
+    ICE_MAX_REQ_PER_USER_PER_MIN,
+    now
+  );
+  if (!userCheck.allowed) {
+    return { allowed: false, retryAfterSeconds: userCheck.retryAfterSeconds, scope: 'user' };
+  }
+
+  const ipCheck = recordSlidingWindow(
+    iceIpRateWindow,
+    `ip:${ipKey}`,
+    ICE_MAX_REQ_PER_IP_PER_MIN,
+    now
+  );
+  if (!ipCheck.allowed) {
+    return { allowed: false, retryAfterSeconds: ipCheck.retryAfterSeconds, scope: 'ip' };
+  }
+
+  return { allowed: true };
+}
+
+async function fetchCloudflareTurnIceServers(
+  keyId: string,
+  apiToken: string,
+  ttlSeconds: number
+): Promise<ClassroomIceServer[] | null> {
+  const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
+    keyId
+  )}/credentials/generate-ice-servers`;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ttl: ttlSeconds }),
+      signal: AbortSignal.timeout(CLOUDFLARE_TURN_FETCH_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      console.warn(
+        `[Classroom TURN] Cloudflare credential API returned HTTP ${response.status}; falling back.`
+      );
+      return null;
+    }
+
+    const payload: any = await response.json();
+    const normalized = normalizeCloudflareIceServers(payload?.iceServers);
+    if (normalized.length === 0) {
+      console.warn('[Classroom TURN] Cloudflare response contained no valid ICE servers; falling back.');
+      return null;
+    }
+
+    // Ensure baseline Google STUN redundancy is also present alongside Cloudflare STUN/TURN
+    const hasGoogleStun = normalized.some((entry) => {
+      const urls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+      return urls.some((u) => u.includes('stun.l.google.com'));
+    });
+
+    return hasGoogleStun
+      ? normalized
+      : [...normalized, { urls: 'stun:stun.l.google.com:19302' }];
+  } catch (err: any) {
+    const reason = err?.name === 'TimeoutError' ? 'timeout (>5s)' : err?.message || 'network error';
+    console.warn(`[Classroom TURN] Cloudflare credential fetch failed (${reason}); falling back.`);
+    return null;
+  }
+}
+
+export async function resolveClassroomIceConfig(
+  cacheKey?: string
+): Promise<ClassroomIceConfigResult> {
+  const now = Date.now();
+  const cleanCacheKey = cacheKey ? String(cacheKey).trim() : '';
+
+  if (cleanCacheKey) {
+    const cached = userIceCache.get(cleanCacheKey);
+    if (cached && cached.expiresAt > now) {
+      return { ...cached.result, cached: true };
+    }
+  }
+
+  const cfCreds = getCloudflareTurnCredentials();
+  const ttlSeconds = getConfiguredCloudflareTurnTtl();
+
+  if (cfCreds) {
+    const cfServers = await fetchCloudflareTurnIceServers(
+      cfCreds.keyId,
+      cfCreds.apiToken,
+      ttlSeconds
+    );
+    if (cfServers && cfServers.length > 0) {
+      const result: ClassroomIceConfigResult = {
+        iceServers: cfServers,
+        provider: 'cloudflare',
+        ttlSeconds,
+        fallbackUsed: false,
+      };
+      if (cleanCacheKey) {
+        if (userIceCache.size >= MAX_ICE_CACHE_ENTRIES) {
+          for (const [k, v] of userIceCache.entries()) {
+            if (v.expiresAt <= now) userIceCache.delete(k);
+          }
+          if (userIceCache.size >= MAX_ICE_CACHE_ENTRIES) {
+            const firstKey = userIceCache.keys().next().value;
+            if (firstKey) userIceCache.delete(firstKey);
+          }
+        }
+        userIceCache.set(cleanCacheKey, {
+          expiresAt: now + USER_ICE_CACHE_TTL_MS,
+          result,
+        });
+      }
+      return result;
+    }
+  }
+
+  // Automatic fallback to Metered/static TURN + public STUN
+  const staticTurn = getStaticTurnServer();
+  const fallbackServers = getClassroomIceServers();
+  return {
+    iceServers: fallbackServers,
+    provider: staticTurn ? 'metered_fallback' : 'stun_only',
+    ttlSeconds: 0,
+    fallbackUsed: Boolean(cfCreds),
+  };
 }
 
 function sanitizeRoomId(raw: string | null): string | null {
