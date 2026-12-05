@@ -27,8 +27,10 @@ import {
   Volume2,
   VolumeX,
   Camera,
-  Loader2
+  Loader2,
+  Radio
 } from 'lucide-react';
+import { TutorDispatchInbox } from './TutorDispatchInbox';
 
 import { TutorSecurityVerificationModal } from '../auth/VerificationModals';
 import { NairaText, NairaSign, formatNaira } from '../../utils/currency';
@@ -55,7 +57,7 @@ import {
   getBookingFinancialSplit
 } from '../../utils/platformLegalAndFees';
 
-type TutorTab = 'overview' | 'sessions' | 'profile' | 'chat';
+type TutorTab = 'overview' | 'dispatch' | 'sessions' | 'profile' | 'chat';
 type TutorSheet = 'earnings' | 'profile-core' | 'profile-credentials' | 'profile-exams' | 'timetable' | null;
 
 export const TutorPortal: React.FC = () => {
@@ -929,6 +931,24 @@ export const TutorPortal: React.FC = () => {
         )}
 
         {/* =====================================================================
+            TAB: NEARBY DISPATCH RADAR & CHECK-IN
+           ===================================================================== */}
+        {activeTab === 'dispatch' && (
+          <motion.div
+            key="tutor-dispatch-tab"
+            variants={containerVariants}
+            initial="hidden"
+            animate="visible"
+          >
+            <TutorDispatchInbox
+              tutorBookings={tutorBookings}
+              activeTutorId={currentUserProfile?.id}
+              activeTutorName={currentUserProfile?.fullName}
+            />
+          </motion.div>
+        )}
+
+        {/* =====================================================================
             TAB 2: MY SESSIONS (STUDENT BOOKING REQUESTS)
            ===================================================================== */}
         {activeTab === 'sessions' && (
@@ -1492,6 +1512,7 @@ export const TutorPortal: React.FC = () => {
 
         {[
           { id: 'overview' as const, label: 'Overview', icon: LayoutDashboard, badge: 0 },
+          { id: 'dispatch' as const, label: 'Nearby Radar', icon: Radio, badge: 1 },
           { id: 'sessions' as const, label: 'Sessions', icon: Calendar, badge: myBookings.length },
           { id: 'profile' as const, label: 'Profile', icon: UserCog, badge: 0 },
           { id: 'chat' as const, label: 'Chat', icon: MessageSquare, badge: 0 }

@@ -105,6 +105,7 @@ import {
   WEEKLY_TOURNAMENT_ENTRY_FEE_NAIRA
 } from './serverAspirantExams';
 import {
+  extractRequestAuthToken,
   extractFirebaseBearerToken,
   fsRestGetDoc,
   fsRestSetDoc,
@@ -112,6 +113,7 @@ import {
   fsRestDeleteDoc,
   fsRestQueryEqual
 } from './serverFirestoreRest';
+import { registerDispatchAndPodRoutes } from './serverDispatchPods';
 
 dotenv.config();
 
@@ -189,7 +191,7 @@ app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type,Authorization,X-Device-Fingerprint,X-User-Id,X-User-Email'
+      'Content-Type,Authorization,X-SC-Auth-Token,X-Device-Fingerprint,X-User-Id,X-User-Email'
     );
     res.setHeader('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') {
@@ -7865,13 +7867,9 @@ async function verifyAccountOwnerRequest(
   targetUserId: string,
   targetEmail: string
 ): Promise<{ ok: boolean; uid?: string; email?: string; error?: string }> {
-  const authHeader = String(req.headers.authorization || '').trim();
-  if (!authHeader.startsWith('Bearer ')) {
-    return { ok: false, error: 'Authentication required to delete your account.' };
-  }
-  const token = authHeader.slice(7).trim();
+  const token = extractRequestAuthToken(req);
   if (!token) {
-    return { ok: false, error: 'Missing authentication token.' };
+    return { ok: false, error: 'Authentication required to delete your account.' };
   }
 
   const cleanTargetId = String(targetUserId || '').trim();
@@ -7922,16 +7920,12 @@ async function verifyAccountOwnerRequest(
 async function verifySuperAdminRequest(
   req: express.Request
 ): Promise<{ ok: boolean; email?: string; error?: string }> {
-  const authHeader = String(req.headers.authorization || '').trim();
-  if (!authHeader.startsWith('Bearer ')) {
+  const token = extractRequestAuthToken(req);
+  if (!token) {
     return {
       ok: false,
       error: 'Super Admin authentication token required. Sign in as Super Admin to publish live OTA changes.',
     };
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return { ok: false, error: 'Empty authorization bearer token.' };
   }
 
   // 1. Check signed server Super Admin session token (issued via /api/auth/login)
@@ -8369,8 +8363,7 @@ app.post('/api/auth/login', async (req, res) => {
 
       // Check supplied Firebase ID Token first (Google Sign-In or Firebase Email/Password auth)
       const bodyToken = typeof (req.body as any)?.firebaseIdToken === 'string' ? (req.body as any).firebaseIdToken.trim() : '';
-      const authHeader = String(req.headers.authorization || '').trim();
-      const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const headerToken = extractRequestAuthToken(req) || '';
       const candidateFirebaseToken = bodyToken || (headerToken && !headerToken.startsWith('scadmin.') ? headerToken : '');
 
       let verifiedViaFirebase = false;
@@ -9877,6 +9870,9 @@ async function startServer() {
         ],
       });
     });
+
+    // Register Benin City Two-Tier Smart Dispatch, Neighborhood Study Pods & Voice Concierge routes
+    registerDispatchAndPodRoutes(app, (tok) => verifyAdminHmacToken(tok).ok);
 
     app.use(async (req, res, next) => {
       const handler = cachedViteMiddleware || (await viteReadyPromise);

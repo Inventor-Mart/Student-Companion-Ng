@@ -100,7 +100,7 @@ interface ClassCurriculumBank {
   generalBase: Array<{ q: string; o: string[]; a: number; exp: string }>;
 }
 
-const CLASS_QUESTION_BANKS: Record<NigerianClassLevel, ClassCurriculumBank> = {
+const CLASS_QUESTION_BANKS: Partial<Record<NigerianClassLevel, ClassCurriculumBank>> = {
   'JSS 1': {
     englishBase: [
       { q: 'Identify the noun in the sentence: "The diligent boy read his textbook."', o: ['diligent', 'boy', 'read', 'quickly'], a: 1, exp: '"Boy" is a noun (naming word).' },
@@ -241,7 +241,7 @@ export function getClassChampionshipQuestions(
   classLevel: NigerianClassLevel,
   day: 1 | 2 | 3
 ): ChampionshipExamQuestion[] {
-  const bank = CLASS_QUESTION_BANKS[classLevel] || CLASS_QUESTION_BANKS['SS 1'];
+  const bank = (CLASS_QUESTION_BANKS[classLevel] || CLASS_QUESTION_BANKS['SS 1'])!;
   const targetCount = day === 1 ? 60 : 40;
   const questions: ChampionshipExamQuestion[] = [];
 

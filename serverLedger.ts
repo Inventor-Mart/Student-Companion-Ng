@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import firebaseConfig from './firebase-applet-config.json';
 import { AUTHORIZED_SUPER_ADMINS } from './serverSecurity';
 import {
+  extractRequestAuthToken,
   fsRestGetDoc,
   fsRestListDocs,
   fsRestSetDoc,
@@ -582,9 +583,7 @@ export async function verifyFirebaseBearerToken(
   req: Request,
   verifyAdminHmacToken?: (token: string) => { ok: boolean; email?: string }
 ): Promise<VerifiedAuthUser | null> {
-  const authHeader = String(req.headers.authorization || '').trim();
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  const token = extractRequestAuthToken(req);
   if (!token) return null;
 
   if (token.startsWith('scadmin.') && verifyAdminHmacToken) {

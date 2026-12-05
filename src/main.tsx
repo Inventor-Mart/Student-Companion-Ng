@@ -105,8 +105,58 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
         shouldRouteApiToRemoteOrigin && isRelativeApi
           ? `${REMOTE_API_ORIGIN}${rawUrl}`
           : input;
+      const targetHost = (() => {
+        try {
+          if (typeof targetInput === 'string') {
+            return new URL(targetInput, window.location.origin).hostname.toLowerCase();
+          }
+          if (targetInput instanceof URL) {
+            return targetInput.hostname.toLowerCase();
+          }
+          return new URL(targetInput.url, window.location.origin).hostname.toLowerCase();
+        } catch {
+          return window.location.hostname.toLowerCase();
+        }
+      })();
+      const isCloudRunPreviewHost = targetHost.endsWith('.run.app');
+
+      // On Cloud Run / AI Studio preview hosts (*.run.app), Google's edge proxy intercepts
+      // non-IAM JWTs inside the standard `Authorization` header with a raw 403 Forbidden before
+      // the request reaches our Express server. Transport the token in `X-SC-Auth-Token` instead.
+      let effectiveInput: RequestInfo | URL = targetInput;
+      let effectiveInit: RequestInit | undefined = init;
+      if (isCloudRunPreviewHost) {
+        const mergedHeaders = new Headers(
+          input instanceof Request ? input.headers : undefined
+        );
+        if (init?.headers) {
+          new Headers(init.headers).forEach((val, key) => {
+            mergedHeaders.set(key, val);
+          });
+        }
+        const authVal = mergedHeaders.get('authorization');
+        if (authVal && authVal.trim()) {
+          const cleanToken = authVal.trim().toLowerCase().startsWith('bearer ')
+            ? authVal.trim().slice(7).trim()
+            : authVal.trim();
+          if (cleanToken) {
+            mergedHeaders.set('X-SC-Auth-Token', cleanToken);
+          }
+          mergedHeaders.delete('authorization');
+          if (effectiveInput instanceof Request) {
+            effectiveInput = new Request(effectiveInput, { headers: mergedHeaders });
+            if (effectiveInit) {
+              const { headers: _dropped, ...restInit } = effectiveInit;
+              effectiveInit = restInit;
+            }
+          } else {
+            effectiveInit = { ...(effectiveInit || {}), headers: mergedHeaders };
+          }
+        }
+      }
+
       const method = String(
-        init?.method || (input instanceof Request ? input.method : 'GET')
+        effectiveInit?.method || (effectiveInput instanceof Request ? effectiveInput.method : 'GET')
       ).toUpperCase();
       const isIdempotentAiCoachPost =
         method === 'POST' &&
@@ -142,22 +192,22 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
         const maxAttempts = canRetryTransient ? retryDelaysMs.length + 1 : 1;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           try {
-            const response = await nativeFetch(targetInput, init);
+            const response = await nativeFetch(effectiveInput, effectiveInit);
             const isGatewayColdStart =
               response.status === 502 || response.status === 503 || response.status === 504;
             if (canRetryTransient && isGatewayColdStart && attempt < maxAttempts - 1) {
               markSlowNow();
-              const okToContinue = await waitWithSignal(retryDelaysMs[attempt], init?.signal);
+              const okToContinue = await waitWithSignal(retryDelaysMs[attempt], effectiveInit?.signal);
               if (!okToContinue) return response;
               await probeHealthReady(healthUrl, 4500);
               continue;
             }
             return response;
           } catch (err) {
-            const isAbort = (err as any)?.name === 'AbortError' || init?.signal?.aborted;
+            const isAbort = (err as any)?.name === 'AbortError' || effectiveInit?.signal?.aborted;
             if (canRetryTransient && !isAbort && attempt < maxAttempts - 1) {
               markSlowNow();
-              const okToContinue = await waitWithSignal(retryDelaysMs[attempt], init?.signal);
+              const okToContinue = await waitWithSignal(retryDelaysMs[attempt], effectiveInit?.signal);
               if (!okToContinue) throw err;
               await probeHealthReady(healthUrl, 4500);
               continue;
@@ -165,7 +215,7 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
             throw err;
           }
         }
-        return await nativeFetch(targetInput, init);
+        return await nativeFetch(effectiveInput, effectiveInit);
       } finally {
         if (slowTimer !== null) {
           window.clearTimeout(slowTimer);

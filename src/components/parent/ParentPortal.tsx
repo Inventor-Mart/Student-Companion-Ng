@@ -42,8 +42,12 @@ import { LinkedWard } from '../../types';
 import { playSound, toggleSoundMuted, getSoundMuted } from '../../utils/audioSynthesis';
 import { fetchLivePaystackConfig, clearPaystackConfigCache } from '../../utils/paystackConfig';
 import { getSuperAdminAuthHeader } from '../../services/otaService';
+import { KGPrimaryLMSWorkspace } from './KGPrimaryLMSWorkspace';
+import { VoiceBookingConciergeModal } from './VoiceBookingConciergeModal';
+import { SmartDispatchRadarModal } from '../tutors/SmartDispatchRadarModal';
+import { StudyPodsExplorerModal } from '../pods/StudyPodsExplorerModal';
 
-type ParentTab = 'overview' | 'approvals' | 'community';
+type ParentTab = 'overview' | 'kg_primary' | 'approvals' | 'community';
 type DetailSheet = 'wallet' | 'exam-prep' | 'championship' | 'academic' | 'transactions' | null;
 
 export const ParentPortal: React.FC = () => {
@@ -108,6 +112,15 @@ export const ParentPortal: React.FC = () => {
   useBackHandler(isExamPrepModalOpen, () => setIsExamPrepModalOpen(false), 'parent-exam-prep-modal');
   useBackHandler(isLinkWardModalOpen, () => setIsLinkWardModalOpen(false), 'parent-link-ward-modal');
   useBackHandler(Boolean(confirmUnlinkWard), () => setConfirmUnlinkWard(null), 'parent-unlink-ward-modal');
+
+  // Early Years & Primary Dispatch / Pods / Voice Modals
+  const [isVoiceConciergeOpen, setIsVoiceConciergeOpen] = useState(false);
+  const [isDispatchRadarOpen, setIsDispatchRadarOpen] = useState(false);
+  const [isStudyPodsModalOpen, setIsStudyPodsModalOpen] = useState(false);
+
+  useBackHandler(isVoiceConciergeOpen, () => setIsVoiceConciergeOpen(false), 'parent-concierge-modal');
+  useBackHandler(isDispatchRadarOpen, () => setIsDispatchRadarOpen(false), 'parent-dispatch-modal');
+  useBackHandler(isStudyPodsModalOpen, () => setIsStudyPodsModalOpen(false), 'parent-pods-modal');
 
   const currentActiveWard = linkedWards.find(w => w.studentId === activeWardId) || linkedWards[0];
   const wardStudentProfile =
@@ -1107,6 +1120,34 @@ export const ParentPortal: React.FC = () => {
         )}
 
         {/* =====================================================================
+            KG & PRIMARY LMS WORKSPACE (Early Years, Study Pods & Dispatch)
+           ===================================================================== */}
+        {parentTab === 'kg_primary' && (
+          <motion.div
+            key="parent-kg-primary-tab"
+            variants={containerVariants}
+            initial="hidden"
+            animate="visible"
+          >
+            <KGPrimaryLMSWorkspace
+              parentWalletBalance={parentWallet?.balanceNaira || 0}
+              onOpenVoiceConcierge={() => setIsVoiceConciergeOpen(true)}
+              onOpenDispatchRadar={() => setIsDispatchRadarOpen(true)}
+              onOpenStudyPods={() => setIsStudyPodsModalOpen(true)}
+              onTopUpWalletPreset={(amount) => {
+                setTopUpAmount(amount);
+                setIsTopUpModalOpen(true);
+              }}
+              onRebookRegularTutor={(child) => {
+                setIsDispatchRadarOpen(true);
+              }}
+              tutorBookings={tutorBookings}
+              activeParentUserId={currentUserProfile?.id}
+            />
+          </motion.div>
+        )}
+
+        {/* =====================================================================
             TAB 2: APPROVALS WORKSPACE (Physical Tutoring & Championship Queue)
            ===================================================================== */}
         {parentTab === 'approvals' && (
@@ -1392,6 +1433,7 @@ export const ParentPortal: React.FC = () => {
 
         {[
           { id: 'overview' as const, label: 'Overview', icon: LayoutDashboard, badge: 0 },
+          { id: 'kg_primary' as const, label: 'KG & Primary', icon: BookOpen, badge: 0 },
           { id: 'approvals' as const, label: 'Approvals', icon: ShieldCheck, badge: totalPendingCount },
           { id: 'community' as const, label: 'Lounge', icon: MessageSquare, badge: 0 }
         ].map(tab => {
@@ -2297,6 +2339,27 @@ export const ParentPortal: React.FC = () => {
         isOpen={isExamPrepModalOpen}
         onClose={() => setIsExamPrepModalOpen(false)}
         targetStudentName={wardName}
+      />
+
+      {/* Voice & Text Booking Concierge */}
+      <VoiceBookingConciergeModal
+        isOpen={isVoiceConciergeOpen}
+        onClose={() => setIsVoiceConciergeOpen(false)}
+        onBookingConfirmed={() => {
+          setIsDispatchRadarOpen(true);
+        }}
+      />
+
+      {/* Uber-Style Instant Smart Dispatch Radar */}
+      <SmartDispatchRadarModal
+        isOpen={isDispatchRadarOpen}
+        onClose={() => setIsDispatchRadarOpen(false)}
+      />
+
+      {/* Neighborhood Study Pods Explorer */}
+      <StudyPodsExplorerModal
+        isOpen={isStudyPodsModalOpen}
+        onClose={() => setIsStudyPodsModalOpen(false)}
       />
     </div>
   );

@@ -12,10 +12,11 @@ const DOCUMENTS_BASE_URL = `https://firestore.googleapis.com/v1/projects/${encod
 const DEFAULT_TIMEOUT_MS = 6000;
 
 /**
- * Extract a Firebase JWT Bearer token from an Express request or header string.
- * Returns null if absent or not a 3-part JWT (so non-Firebase custom tokens are never sent to Google REST).
+ * Extract an app authentication token (Firebase ID token, Super Admin HMAC token, or User Session token)
+ * from either `X-SC-Auth-Token` (used on Cloud Run / AI Studio preview hosts to avoid edge IAM 403 interception)
+ * or standard `Authorization: Bearer <token>` headers.
  */
-export function extractFirebaseBearerToken(reqOrToken?: Request | string | null): string | null {
+export function extractRequestAuthToken(reqOrToken?: Request | string | null): string | null {
   if (!reqOrToken) return null;
   let raw = '';
   if (typeof reqOrToken === 'string') {
@@ -24,11 +25,30 @@ export function extractFirebaseBearerToken(reqOrToken?: Request | string | null)
       raw = raw.slice(7).trim();
     }
   } else {
-    const authHeader = String(reqOrToken.headers?.authorization || '').trim();
-    if (authHeader.toLowerCase().startsWith('bearer ')) {
-      raw = authHeader.slice(7).trim();
+    const customRaw = reqOrToken.headers?.['x-sc-auth-token'];
+    const customHeader = Array.isArray(customRaw)
+      ? String(customRaw[0] || '').trim()
+      : String(customRaw || '').trim();
+    if (customHeader) {
+      raw = customHeader.toLowerCase().startsWith('bearer ')
+        ? customHeader.slice(7).trim()
+        : customHeader;
+    } else {
+      const authHeader = String(reqOrToken.headers?.authorization || '').trim();
+      if (authHeader.toLowerCase().startsWith('bearer ')) {
+        raw = authHeader.slice(7).trim();
+      }
     }
   }
+  return raw || null;
+}
+
+/**
+ * Extract a Firebase JWT Bearer token from an Express request or header string.
+ * Returns null if absent or not a 3-part JWT (so non-Firebase custom tokens are never sent to Google REST).
+ */
+export function extractFirebaseBearerToken(reqOrToken?: Request | string | null): string | null {
+  const raw = extractRequestAuthToken(reqOrToken);
   if (!raw) return null;
   const parts = raw.split('.');
   if (parts.length !== 3 || parts.some((p) => p.length < 8 || !/^[A-Za-z0-9_-]+$/.test(p))) {

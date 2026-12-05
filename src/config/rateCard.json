@@ -1,0 +1,70 @@
+{
+  "currency": "NGN",
+  "transport_bands_km": [
+    { "min_km": 0.0, "max_km": 1.0, "fee": 0, "platform_cut_pct": 0, "label": "Walking Zone (0–1 km)" },
+    { "min_km": 1.01, "max_km": 3.0, "fee": 500, "platform_cut_pct": 0, "label": "Short Keke (1.1–3 km)" },
+    { "min_km": 3.01, "max_km": 7.0, "fee": 1000, "platform_cut_pct": 0, "label": "Nearby District (3.1–7 km)" },
+    { "min_km": 7.01, "max_km": 12.0, "fee": 2000, "platform_cut_pct": 0, "label": "Cross-District (7.1–12 km)" },
+    { "min_km": 12.01, "max_km": 99.0, "fee": 3000, "platform_cut_pct": 0, "label": "Far District (>12 km)" }
+  ],
+  "zone_tiers": {
+    "COMMUNITY_ZONE": {
+      "label": "Community Zone (Egbaen & Developing Areas)",
+      "monthly_bundle_discounts_enabled": false,
+      "weekly_wallet_presets": [1500, 2000, 3000],
+      "max_offline_dispatch_km": 7.0,
+      "rates": [
+        { "id": "comm_lower_pod_off_60", "grades": ["NURSERY", "KG", "PRIMARY", "JSS"], "mode": "OFFLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 500, "platform_fee_pct": 20, "host_credit_full_pod": 100 },
+        { "id": "comm_lower_pod_on_60", "grades": ["PRIMARY_3_6", "JSS"], "mode": "ONLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 500, "platform_fee_pct": 20, "host_credit_full_pod": 0 },
+        { "id": "comm_lower_walk_30", "grades": ["NURSERY", "KG", "PRIMARY", "JSS"], "mode": "OFFLINE_1ON1", "duration_min": 30, "price_per_student": 600, "platform_fee_pct": 15 },
+        { "id": "comm_lower_walk_60", "grades": ["NURSERY", "KG", "PRIMARY", "JSS"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 1000, "platform_fee_pct": 15 },
+        { "id": "comm_lower_on_30", "grades": ["NURSERY", "KG", "PRIMARY", "JSS"], "mode": "ONLINE_1ON1", "duration_min": 30, "price_per_student": 500, "platform_fee_pct": 20 },
+        { "id": "comm_lower_on_60", "grades": ["NURSERY", "KG", "PRIMARY", "JSS"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 1000, "platform_fee_pct": 20 },
+        { "id": "comm_lower_exam_90_off", "grades": ["JSS"], "mode": "OFFLINE_EXAM_PREP", "duration_min": 90, "price_per_student": 1500, "platform_fee_pct": 20, "label": "Junior Secondary Exam Prep (JSS 1–3)" },
+        { "id": "comm_lower_exam_90_on", "grades": ["JSS"], "mode": "ONLINE_EXAM_PREP", "duration_min": 90, "price_per_student": 1500, "platform_fee_pct": 20, "label": "Junior Secondary Exam Prep (JSS 1–3)" },
+
+        { "id": "comm_ss1_walk_30", "grades": ["SS1"], "mode": "OFFLINE_1ON1", "duration_min": 30, "price_per_student": 600, "platform_fee_pct": 15 },
+        { "id": "comm_ss1_walk_60", "grades": ["SS1"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 1200, "platform_fee_pct": 20 },
+        { "id": "comm_ss1_on_30", "grades": ["SS1"], "mode": "ONLINE_1ON1", "duration_min": 30, "price_per_student": 500, "platform_fee_pct": 20 },
+        { "id": "comm_ss1_on_60", "grades": ["SS1"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 1000, "platform_fee_pct": 20 },
+        { "id": "comm_ss1_pod_off_60", "grades": ["SS1"], "mode": "OFFLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 600, "platform_fee_pct": 20, "host_credit_full_pod": 100 },
+        { "id": "comm_ss1_pod_on_60", "grades": ["SS1"], "mode": "ONLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 600, "platform_fee_pct": 20, "host_credit_full_pod": 0 },
+
+        { "id": "comm_senior_on_30", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "ONLINE_1ON1", "duration_min": 30, "price_per_student": 750, "platform_fee_pct": 20 },
+        { "id": "comm_senior_on_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 1500, "platform_fee_pct": 20 },
+        { "id": "comm_senior_walk_30", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "OFFLINE_1ON1", "duration_min": 30, "price_per_student": 1000, "platform_fee_pct": 20 },
+        { "id": "comm_senior_walk_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 2000, "platform_fee_pct": 20 },
+        { "id": "comm_senior_pod_off_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "OFFLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 750, "platform_fee_pct": 20, "host_credit_full_pod": 100 },
+        { "id": "comm_senior_pod_on_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "ONLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 750, "platform_fee_pct": 20, "host_credit_full_pod": 0 }
+      ]
+    },
+    "STANDARD_URBAN": {
+      "label": "Standard Urban (GRA, Airport Rd, Ring Rd, Adesuwa Sapele Rd)",
+      "monthly_bundle_discounts_enabled": true,
+      "monthly_bundles": [
+        { "lessons": 8, "discount_pct": 5, "split_rule": "PROPORTIONAL_80_20" },
+        { "lessons": 12, "discount_pct": 10, "split_rule": "PROPORTIONAL_80_20" }
+      ],
+      "max_offline_dispatch_km": 12.0,
+      "rates": [
+        { "id": "urb_pri_on_60", "grades": ["NURSERY", "KG", "PRIMARY"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 2000, "platform_fee_pct": 20 },
+        { "id": "urb_pri_off_60", "grades": ["NURSERY", "KG", "PRIMARY"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 3000, "platform_fee_pct": 20 },
+        { "id": "urb_pri_pod_off_60", "grades": ["NURSERY", "KG", "PRIMARY"], "mode": "OFFLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 1200, "platform_fee_pct": 20, "host_credit_full_pod": 200 },
+        { "id": "urb_pri_pod_on_60", "grades": ["PRIMARY_3_6"], "mode": "ONLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 1000, "platform_fee_pct": 20, "host_credit_full_pod": 0 },
+
+        { "id": "urb_jss_on_60", "grades": ["JSS"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 2400, "platform_fee_pct": 20 },
+        { "id": "urb_jss_off_60", "grades": ["JSS"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 3500, "platform_fee_pct": 20 },
+
+        { "id": "urb_ss1_on_60", "grades": ["SS1"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 3000, "platform_fee_pct": 20 },
+        { "id": "urb_ss1_off_60", "grades": ["SS1"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 4000, "platform_fee_pct": 20 },
+        { "id": "urb_ss1_pod_off_60", "grades": ["SS1"], "mode": "OFFLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 1300, "platform_fee_pct": 20, "host_credit_full_pod": 200 },
+        { "id": "urb_ss1_pod_on_60", "grades": ["SS1"], "mode": "ONLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 1200, "platform_fee_pct": 20, "host_credit_full_pod": 0 },
+
+        { "id": "urb_sen_on_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "ONLINE_1ON1", "duration_min": 60, "price_per_student": 4000, "platform_fee_pct": 20 },
+        { "id": "urb_sen_off_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "OFFLINE_1ON1", "duration_min": 60, "price_per_student": 5000, "platform_fee_pct": 20 },
+        { "id": "urb_sen_pod_off_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "OFFLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 1500, "platform_fee_pct": 20, "host_credit_full_pod": 250 },
+        { "id": "urb_sen_pod_on_60", "grades": ["SS2", "SS3", "WAEC", "NECO", "JAMB", "PUTME"], "mode": "ONLINE_POD", "max_students": 4, "duration_min": 60, "price_per_student": 1500, "platform_fee_pct": 20, "host_credit_full_pod": 0 }
+      ]
+    }
+  }
+}

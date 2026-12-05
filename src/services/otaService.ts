@@ -9,7 +9,14 @@ import {
   getDocFromServer
 } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  buildAppAuthHeader,
+  hasAppAuthHeader
+} from '../lib/firebase';
 import {
   OTABroadcastItem,
   OTAPopupAnnouncement,
@@ -847,7 +854,7 @@ export async function getSuperAdminAuthHeader(): Promise<Record<string, string>>
     if (auth.currentUser) {
       const idToken = await auth.currentUser.getIdToken();
       if (idToken) {
-        return { Authorization: `Bearer ${idToken}` };
+        return buildAppAuthHeader(idToken);
       }
     }
   } catch {}
@@ -855,7 +862,7 @@ export async function getSuperAdminAuthHeader(): Promise<Record<string, string>>
     if (typeof window !== 'undefined') {
       const sessionToken = sessionStorage.getItem(STORAGE_KEY_ADMIN_TOKEN);
       if (sessionToken) {
-        return { Authorization: `Bearer ${sessionToken}` };
+        return buildAppAuthHeader(sessionToken);
       }
     }
   } catch {}
@@ -1346,7 +1353,7 @@ export async function saveOTAAppRelease(config: OTAAppReleaseConfig): Promise<Li
   });
 
   const authHeaders = await getSuperAdminAuthHeader();
-  if (!authHeaders.Authorization && !auth.currentUser) {
+  if (!hasAppAuthHeader(authHeaders) && !auth.currentUser) {
     throw new Error(
       'Super Admin verification required. Please sign in with your verified Google or Super Admin account before publishing live OTA updates.'
     );

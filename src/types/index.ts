@@ -1,6 +1,16 @@
 export type UserRole = 'student' | 'parent' | 'tutor' | 'admin' | 'growth_partner' | 'school_admin';
 
 export type NigerianClassLevel =
+  | 'Nursery 1'
+  | 'Nursery 2'
+  | 'KG 1'
+  | 'KG 2'
+  | 'Primary 1'
+  | 'Primary 2'
+  | 'Primary 3'
+  | 'Primary 4'
+  | 'Primary 5'
+  | 'Primary 6'
   | 'JSS 1'
   | 'JSS 2'
   | 'JSS 3'
@@ -225,6 +235,131 @@ export interface TutorTestimonial {
   rating: number;
 }
 
+export type ZoneTier = 'COMMUNITY_ZONE' | 'STANDARD_URBAN';
+
+export interface KGPrimaryChild {
+  id: string;
+  parentId: string;
+  name: string;
+  classLevel: string; // 'Nursery 1' .. 'Primary 6'
+  age?: number;
+  school?: string;
+  focusSubjects: string[];
+  regularTutorId?: string;
+  regularTutorName?: string;
+  zoneTier?: ZoneTier;
+  zoneId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SimpleLMSEntry {
+  id: string;
+  parentId: string;
+  childId: string;
+  childName: string;
+  tutorId: string;
+  tutorName: string;
+  bookingId?: string;
+  podId?: string;
+  sessionDate: string;
+  topicCovered: string;
+  engagementRating: number; // 1-5
+  homeworkNote?: string;
+  isHomeworkCompleted?: boolean;
+  parentFeedback?: string;
+  createdAt: string;
+}
+
+export type StudyPodGradeBand = 'KG_P2' | 'P3_P6' | 'JSS' | 'SS1' | 'SENIOR';
+export type StudyPodHostType = 'TUTOR_HUB' | 'HOST_PARENT' | 'ONLINE_POD';
+export type StudyPodStatus =
+  | 'OPEN'
+  | 'CONFIRMED'
+  | 'FALLBACK_OFFERED'
+  | 'COMPLETED'
+  | 'CANCELLED_REFUNDED';
+
+export interface PodSeat {
+  seatId: string;
+  podId: string;
+  parentId: string;
+  parentName: string;
+  parentPhone?: string;
+  childId: string;
+  childName: string;
+  amountPaidNaira: number;
+  checkInPin: string;
+  isCheckedIn: boolean;
+  checkedInAt?: string;
+  escrowStatus: 'held_in_escrow' | 'released' | 'refunded';
+  joinedAt: string;
+}
+
+export interface StudyPod {
+  podId: string;
+  tutorId: string;
+  tutorName: string;
+  tutorAvatarUrl?: string;
+  zoneId: string;
+  zoneTier: ZoneTier;
+  gradeBand: StudyPodGradeBand;
+  subject: string;
+  hostType: StudyPodHostType;
+  hostParentId?: string;
+  hostParentName?: string;
+  hostAddress?: string;
+  rateCardId: string;
+  pricePerStudent: number;
+  maxSeats: number;
+  seatsFilled: number;
+  seats?: PodSeat[];
+  startTimeIso: string;
+  endTimeIso: string;
+  status: StudyPodStatus;
+  commissionRatePercent: number;
+  hostCreditNaira: number;
+  hostCreditClaimed?: boolean;
+  createdAt: string;
+}
+
+export interface TutorDispatchRequest {
+  id: string;
+  parentId: string;
+  parentName: string;
+  parentPhone: string;
+  childId: string;
+  childName: string;
+  classLevel: string;
+  subject: string;
+  serviceFormat: string;
+  zoneTier: ZoneTier;
+  zoneId: string;
+  maskedLandmark: string;
+  genderPreference: 'female_only' | 'any';
+  ninVerifiedOnly: boolean;
+  isRebookRegular: boolean;
+  targetTutorId?: string;
+  estimatedDistanceKm: number;
+  tuitionGrossNaira: number;
+  transportFeeNaira: number;
+  commissionRatePercent: number;
+  platformFeeNaira: number;
+  tutorNetNaira: number;
+  waveNumber: number;
+  candidateTutorIds: string[];
+  matchedTutorId?: string;
+  matchedTutorName?: string;
+  matchedTutorAvatarUrl?: string;
+  bookingId?: string;
+  homeCheckInPin: string;
+  homeCheckInPinHash?: string;
+  status: 'searching' | 'matched' | 'expired' | 'cancelled';
+  expiresAt: string;
+  createdAt: string;
+}
+
 export interface Tutor {
   id: string;
   name: string;
@@ -252,6 +387,14 @@ export interface Tutor {
   completionRate?: number;
   timetable?: TimetableSlot[];
   testimonials?: TutorTestimonial[];
+  // Micro-Zone and Dispatch extensions
+  gender?: 'Male' | 'Female' | 'Other';
+  zoneId?: string;
+  zoneTier?: ZoneTier;
+  supportsKGPrimary?: boolean;
+  supportsStudyPods?: boolean;
+  availableForDispatch?: boolean;
+  reliabilityStrikes?: number;
 }
 
 export type BookingType = 'online' | 'physical';
@@ -291,6 +434,20 @@ export interface TutorBooking {
   paymentGateway?: 'paystack_live' | 'parent_escrow_wallet' | 'tutor_credit';
   escrowStatus?: 'unpaid' | 'held_in_escrow' | 'released' | 'refunded';
   createdAt: string;
+  // Micro-Zone, Study Pod, and Escrow Auto-Release extensions
+  zoneTier?: ZoneTier;
+  zoneId?: string;
+  rateCardId?: string;
+  transportFeeNaira?: number;
+  serviceFormat?: string;
+  studyPodId?: string;
+  podSeatsFilled?: number;
+  checkInVerifiedAt?: string;
+  onlineAttendancePercent?: number;
+  autoReleaseAt?: string;
+  homeCheckInPin?: string;
+  disputeStatus?: 'none' | 'reported' | 'investigating' | 'resolved';
+  cancellationPolicyOutcome?: string;
 }
 
 export interface WalletTransaction {
@@ -450,6 +607,10 @@ export interface RegisteredParentData {
   activeWardId?: string;
   address?: VerifiedAddress;
   wardName?: string; // Backward compatibility
+  zoneTier?: ZoneTier;
+  zoneId?: string;
+  homeCheckInPin?: string;
+  kgPrimaryChildren?: KGPrimaryChild[];
 }
 
 export interface MultiRoleConflictEntry {

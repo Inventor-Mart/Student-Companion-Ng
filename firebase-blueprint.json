@@ -1511,6 +1511,144 @@
         "submittedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "tournamentId", "weekKey", "userId", "userName", "amountPaidNaira", "paymentMethod", "paymentReference", "registeredAt"]
+    },
+    "KGPrimaryChild": {
+      "title": "KGPrimaryChild",
+      "description": "Parent-managed child profile for Early Years and Primary learners",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "classLevel": { "type": "string", "maxLength": 50 },
+        "age": { "type": "number" },
+        "school": { "type": "string", "maxLength": 150 },
+        "focusSubjects": { "type": "array" },
+        "regularTutorId": { "type": "string", "maxLength": 128 },
+        "regularTutorName": { "type": "string", "maxLength": 100 },
+        "zoneTier": { "type": "string", "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"] },
+        "zoneId": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "parentId", "name", "classLevel", "focusSubjects", "createdAt"]
+    },
+    "SimpleLMSEntry": {
+      "title": "SimpleLMSEntry",
+      "description": "Parent and tutor shared session notes, engagement rating, and homework card",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "childId": { "type": "string", "maxLength": 128 },
+        "childName": { "type": "string", "maxLength": 100 },
+        "tutorId": { "type": "string", "maxLength": 128 },
+        "tutorName": { "type": "string", "maxLength": 100 },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "podId": { "type": "string", "maxLength": 128 },
+        "sessionDate": { "type": "string", "maxLength": 100 },
+        "topicCovered": { "type": "string", "maxLength": 300 },
+        "engagementRating": { "type": "number" },
+        "homeworkNote": { "type": "string", "maxLength": 1000 },
+        "isHomeworkCompleted": { "type": "boolean" },
+        "parentFeedback": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "parentId", "childId", "childName", "tutorId", "tutorName", "sessionDate", "topicCovered", "engagementRating", "createdAt"]
+    },
+    "StudyPod": {
+      "title": "StudyPod",
+      "description": "Neighborhood Study Pods of 4 learners with transparent fee split",
+      "type": "object",
+      "properties": {
+        "podId": { "type": "string", "maxLength": 128 },
+        "tutorId": { "type": "string", "maxLength": 128 },
+        "tutorName": { "type": "string", "maxLength": 100 },
+        "tutorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "zoneId": { "type": "string", "maxLength": 100 },
+        "zoneTier": { "type": "string", "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"] },
+        "gradeBand": { "type": "string", "enum": ["KG_P2", "P3_P6", "JSS", "SS1", "SENIOR"] },
+        "subject": { "type": "string", "maxLength": 100 },
+        "hostType": { "type": "string", "enum": ["TUTOR_HUB", "HOST_PARENT", "ONLINE_POD"] },
+        "hostParentId": { "type": "string", "maxLength": 128 },
+        "hostParentName": { "type": "string", "maxLength": 100 },
+        "hostAddress": { "type": "string", "maxLength": 300 },
+        "rateCardId": { "type": "string", "maxLength": 100 },
+        "pricePerStudent": { "type": "number" },
+        "maxSeats": { "type": "number" },
+        "seatsFilled": { "type": "number" },
+        "startTimeIso": { "type": "string", "maxLength": 100 },
+        "endTimeIso": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["OPEN", "CONFIRMED", "FALLBACK_OFFERED", "COMPLETED", "CANCELLED_REFUNDED"] },
+        "commissionRatePercent": { "type": "number" },
+        "hostCreditNaira": { "type": "number" },
+        "hostCreditClaimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["podId", "tutorId", "tutorName", "zoneId", "zoneTier", "gradeBand", "subject", "hostType", "rateCardId", "pricePerStudent", "maxSeats", "seatsFilled", "startTimeIso", "endTimeIso", "status", "commissionRatePercent", "hostCreditNaira", "createdAt"]
+    },
+    "PodSeat": {
+      "title": "PodSeat",
+      "description": "Study Pod seat reservation held in escrow with unique PIN",
+      "type": "object",
+      "properties": {
+        "seatId": { "type": "string", "maxLength": 128 },
+        "podId": { "type": "string", "maxLength": 128 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "parentName": { "type": "string", "maxLength": 100 },
+        "parentPhone": { "type": "string", "maxLength": 30 },
+        "childId": { "type": "string", "maxLength": 128 },
+        "childName": { "type": "string", "maxLength": 100 },
+        "amountPaidNaira": { "type": "number" },
+        "checkInPin": { "type": "string", "maxLength": 10 },
+        "isCheckedIn": { "type": "boolean" },
+        "checkedInAt": { "type": "string", "maxLength": 100 },
+        "escrowStatus": { "type": "string", "enum": ["held_in_escrow", "released", "refunded"] },
+        "joinedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["seatId", "podId", "parentId", "parentName", "childId", "childName", "amountPaidNaira", "checkInPin", "isCheckedIn", "escrowStatus", "joinedAt"]
+    },
+    "TutorDispatchRequest": {
+      "title": "TutorDispatchRequest",
+      "description": "Smart dispatch request broadcast to nearby verified tutors",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "parentName": { "type": "string", "maxLength": 100 },
+        "parentPhone": { "type": "string", "maxLength": 30 },
+        "childId": { "type": "string", "maxLength": 128 },
+        "childName": { "type": "string", "maxLength": 100 },
+        "classLevel": { "type": "string", "maxLength": 50 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "serviceFormat": { "type": "string", "maxLength": 50 },
+        "zoneTier": { "type": "string", "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"] },
+        "zoneId": { "type": "string", "maxLength": 100 },
+        "maskedLandmark": { "type": "string", "maxLength": 200 },
+        "genderPreference": { "type": "string", "enum": ["female_only", "any"] },
+        "ninVerifiedOnly": { "type": "boolean" },
+        "isRebookRegular": { "type": "boolean" },
+        "targetTutorId": { "type": "string", "maxLength": 128 },
+        "estimatedDistanceKm": { "type": "number" },
+        "tuitionGrossNaira": { "type": "number" },
+        "transportFeeNaira": { "type": "number" },
+        "commissionRatePercent": { "type": "number" },
+        "platformFeeNaira": { "type": "number" },
+        "tutorNetNaira": { "type": "number" },
+        "waveNumber": { "type": "number" },
+        "candidateTutorIds": { "type": "array" },
+        "matchedTutorId": { "type": "string", "maxLength": 128 },
+        "matchedTutorName": { "type": "string", "maxLength": 100 },
+        "matchedTutorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "homeCheckInPin": { "type": "string", "maxLength": 10 },
+        "homeCheckInPinHash": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["BROADCASTING", "ACCEPTED", "EXPIRED", "CANCELLED"] },
+        "expiresAt": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "parentId", "parentName", "parentPhone", "childId", "childName", "classLevel", "subject", "serviceFormat", "zoneTier", "zoneId", "maskedLandmark", "genderPreference", "ninVerifiedOnly", "isRebookRegular", "estimatedDistanceKm", "tuitionGrossNaira", "transportFeeNaira", "commissionRatePercent", "platformFeeNaira", "tutorNetNaira", "waveNumber", "candidateTutorIds", "homeCheckInPin", "status", "expiresAt", "createdAt"]
     }
   },
   "firestore": {
@@ -1753,6 +1891,36 @@
         "$ref": "#/entities/TournamentRegistration"
       },
       "description": "Verified ₦500 weekly National Mock Tournament entry receipts isolated to owner and Super Admin"
+    },
+    "/kg_primary_children/{childId}": {
+      "schema": {
+        "$ref": "#/entities/KGPrimaryChild"
+      },
+      "description": "Parent-managed child profiles for Early Years and Primary learners"
+    },
+    "/simple_lms_entries/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/SimpleLMSEntry"
+      },
+      "description": "Parent and tutor shared session notes, engagement rating, and homework card"
+    },
+    "/study_pods/{podId}": {
+      "schema": {
+        "$ref": "#/entities/StudyPod"
+      },
+      "description": "Neighborhood Study Pods with transparent community and urban pricing"
+    },
+    "/study_pods/{podId}/seats/{seatId}": {
+      "schema": {
+        "$ref": "#/entities/PodSeat"
+      },
+      "description": "Study Pod seat reservations and individual student check-in PINs"
+    },
+    "/tutor_dispatch_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/TutorDispatchRequest"
+      },
+      "description": "Smart Uber-style instant tutor dispatch broadcasts for Benin City micro-zones"
     }
   }
 }

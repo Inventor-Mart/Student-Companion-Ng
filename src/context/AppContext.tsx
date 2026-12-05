@@ -169,7 +169,9 @@ import {
   setUserSessionToken,
   handleFirestoreError,
   OperationType,
-  getFirebaseAuthHeaders
+  getFirebaseAuthHeaders,
+  buildAppAuthHeader,
+  hasAppAuthHeader
 } from '../lib/firebase';
 import {
   safeSetItem,
@@ -2312,7 +2314,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!auth.currentUser) return;
     try {
       const headers = await getFirebaseAuthHeaders();
-      if (!headers.Authorization) return;
+      if (!hasAppAuthHeader(headers)) return;
 
       const [entRes, walRes] = await Promise.all([
         fetch('/api/entitlements/me', { headers }).catch(() => null),
@@ -2639,7 +2641,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+            ...(firebaseIdToken ? buildAppAuthHeader(firebaseIdToken) : {}),
             ...getSecurityHeaders({ userId: user.uid, userEmail: normalizedEmail })
           },
           body: JSON.stringify({
@@ -3298,7 +3300,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+            ...(firebaseIdToken ? buildAppAuthHeader(firebaseIdToken) : {}),
             ...getSecurityHeaders({ userEmail: cleanInput })
           },
           body: JSON.stringify({
@@ -3452,7 +3454,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+          ...(firebaseIdToken ? buildAppAuthHeader(firebaseIdToken) : {}),
           ...getSecurityHeaders({
             userId: matched?.id,
             userEmail: matched?.email || (cleanInput.includes('@') ? cleanInput : undefined)
@@ -3777,7 +3779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/students/sync-progress', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -3959,7 +3961,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/students/sync-progress', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -4159,7 +4161,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/students/sync-progress', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -4881,7 +4883,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/wallet/debit', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -4970,7 +4972,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/wallet/refund-escrow', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -5138,7 +5140,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void (async () => {
         try {
           const headers = await getFirebaseAuthHeaders();
-          if (!headers.Authorization) return;
+          if (!hasAppAuthHeader(headers)) return;
           const res = await fetch('/api/wallet/debit', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
@@ -5231,7 +5233,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/entitlements/unlock-with-wallet', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -5333,7 +5335,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/entitlements/unlock-with-wallet', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -5877,7 +5879,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
-            if (!headers.Authorization) return;
+            if (!hasAppAuthHeader(headers)) return;
             const res = await fetch('/api/wallet/debit', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
@@ -7468,7 +7470,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isOffline && isSuperAdmin && studentId && studentId !== 'current' && studentId !== 'student_active') {
       try {
         const headers = await getFirebaseAuthHeaders();
-        if (headers.Authorization) {
+        if (hasAppAuthHeader(headers)) {
           await fetch('/api/admin/set-student-subscription', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
@@ -7535,7 +7537,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (paymentMethod === 'wallet' && feeNaira > 0 && currentUser && !isOffline) {
       try {
         const headers = await getFirebaseAuthHeaders();
-        if (headers.Authorization) {
+        if (hasAppAuthHeader(headers)) {
           const unlockRes = await fetch('/api/entitlements/unlock-with-wallet', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
@@ -7751,7 +7753,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (paymentMethod === 'wallet' && currentUser && !isOffline) {
       try {
         const headers = await getFirebaseAuthHeaders();
-        if (headers.Authorization) {
+        if (hasAppAuthHeader(headers)) {
           const unlockRes = await fetch('/api/entitlements/unlock-with-wallet', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
@@ -10177,7 +10179,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               lastStudyDate: item.payload.lastStudyDate
             }).catch(() => {});
             const headers = await getFirebaseAuthHeaders();
-            if (headers.Authorization) {
+            if (hasAppAuthHeader(headers)) {
               await fetch('/api/students/sync-progress', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...headers },
@@ -10195,7 +10197,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               verifiedReadingLogs: item.payload.verifiedReadingLogs
             });
             const headers = await getFirebaseAuthHeaders();
-            if (headers.Authorization) {
+            if (hasAppAuthHeader(headers)) {
               await fetch('/api/students/sync-progress', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...headers },

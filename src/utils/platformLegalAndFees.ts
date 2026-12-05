@@ -40,6 +40,8 @@ export function calculateTutorBookingSplit(
   };
 }
 
+export { calculateDynamicBookingSplit, resolveRateCardItem, resolveTransportFee, calculateZoneDistanceKm } from './zonePricing';
+
 /**
  * Returns the canonical financial split for any TutorBooking, using persisted
  * split values when present or computing the 80/20 split for legacy bookings.

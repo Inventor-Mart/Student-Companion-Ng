@@ -1,0 +1,150 @@
+{
+  "city": "Benin City",
+  "state": "Edo",
+  "country": "Nigeria",
+  "corridor_groups": [
+    "Egbaen / Upper Siluko Corridor",
+    "Siluko Road / Egor Corridor",
+    "Ugbowo / UNIBEN Corridor",
+    "GRA / Airport Road Corridor",
+    "Ring Road / King's Square Corridor",
+    "Sapele Road Corridor"
+  ],
+  "zones": [
+    {
+      "id": "egbaen_market_core",
+      "name": "Egbaen Market / Upper Siluko Core",
+      "corridor": "Egbaen / Upper Siluko Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.4100,
+      "lng": 5.5600,
+      "landmarks": ["Egbaen Market", "Upper Siluko Junction", "Egbaen Community Hall", "Egbaen Primary Health Centre"]
+    },
+    {
+      "id": "egbaen_north_iguedayi",
+      "name": "Egbaen North / Iguedayi Axis",
+      "corridor": "Egbaen / Upper Siluko Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.4266,
+      "lng": 5.5539,
+      "landmarks": ["Iguedayi Primary School", "New Siluko Extension", "Iguedayi Market Square"]
+    },
+    {
+      "id": "siluko_egor_market",
+      "name": "Siluko — Egor Market / Old Tipper Garage",
+      "corridor": "Siluko Road / Egor Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.3761,
+      "lng": 5.5712,
+      "landmarks": ["Egor Market", "Old Tipper Garage", "Egor Local Government Secretariat"]
+    },
+    {
+      "id": "siluko_uwelu",
+      "name": "Siluko — Uwelu / Spare Parts Axis",
+      "corridor": "Siluko Road / Egor Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.3861,
+      "lng": 5.5827,
+      "landmarks": ["Uwelu Spare Parts Market", "Uwelu Motor Park", "Uwelu Junction"]
+    },
+    {
+      "id": "siluko_ogida",
+      "name": "Siluko — Ogida / Teachers' House",
+      "corridor": "Siluko Road / Egor Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.3669,
+      "lng": 5.6001,
+      "landmarks": ["Teachers' House", "Ogida Police Barracks", "Textile Mill Junction"]
+    },
+    {
+      "id": "ugbowo_uniben_main_gate",
+      "name": "Ugbowo — UNIBEN Main Gate / Ekosodin",
+      "corridor": "Ugbowo / UNIBEN Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.3998,
+      "lng": 5.6099,
+      "landmarks": ["UNIBEN Main Gate", "Ekosodin Junction", "UBTH Gate", "Main Gate Overhead Bridge"]
+    },
+    {
+      "id": "ugbowo_bdpa",
+      "name": "Ugbowo — BDPA / Technical Road",
+      "corridor": "Ugbowo / UNIBEN Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.3963,
+      "lng": 5.6042,
+      "landmarks": ["BDPA Estate Gate", "Technical College Road", "Federal High Court Ugbowo"]
+    },
+    {
+      "id": "ugbowo_south_uselu",
+      "name": "Ugbowo South — Uselu / New Lagos Road",
+      "corridor": "Ugbowo / UNIBEN Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.3777,
+      "lng": 5.6130,
+      "landmarks": ["Uselu Market", "Uselu Shell", "Edaiken Palace Ground", "New Lagos Road Junction"]
+    },
+    {
+      "id": "sapele_rd_country_home",
+      "name": "Sapele Road — Country Home / Limit Axis",
+      "corridor": "Sapele Road Corridor",
+      "zone_tier": "COMMUNITY_ZONE",
+      "lat": 6.2751,
+      "lng": 5.6339,
+      "landmarks": ["Country Home Hotel", "Limit Junction", "St. Saviour Road Junction"]
+    },
+    {
+      "id": "gra_ihama_core",
+      "name": "GRA — Ihama Road Core",
+      "corridor": "GRA / Airport Road Corridor",
+      "zone_tier": "STANDARD_URBAN",
+      "lat": 6.3149,
+      "lng": 5.6090,
+      "landmarks": ["Ihama Junction", "Government House Environs", "Precious Palm Royal Office"]
+    },
+    {
+      "id": "gra_boundary_rd",
+      "name": "GRA — Boundary Road / Commercial Ave",
+      "corridor": "GRA / Airport Road Corridor",
+      "zone_tier": "STANDARD_URBAN",
+      "lat": 6.3158,
+      "lng": 5.6142,
+      "landmarks": ["Boundary Road", "Commercial Avenue", "Edo State House of Assembly Quarters"]
+    },
+    {
+      "id": "airport_rd_central",
+      "name": "Airport Road — Benin Airport / Central",
+      "corridor": "GRA / Airport Road Corridor",
+      "zone_tier": "STANDARD_URBAN",
+      "lat": 6.3135,
+      "lng": 5.5999,
+      "landmarks": ["Benin Airport Terminal Gate", "Ogba Zoo Junction", "Akenzua Junction"]
+    },
+    {
+      "id": "airport_rd_irhirhi",
+      "name": "Airport Road — Winners / Irhirhi Junction",
+      "corridor": "GRA / Airport Road Corridor",
+      "zone_tier": "STANDARD_URBAN",
+      "lat": 6.3065,
+      "lng": 5.5955,
+      "landmarks": ["Irhirhi Junction", "Winners Chapel Central", "Paulson Estate Axis"]
+    },
+    {
+      "id": "ring_road_kings_square",
+      "name": "Ring Road — King's Square / Oba's Palace",
+      "corridor": "Ring Road / King's Square Corridor",
+      "zone_tier": "STANDARD_URBAN",
+      "lat": 6.3328,
+      "lng": 5.6228,
+      "landmarks": ["King's Square (Ring Road)", "Oba of Benin Palace", "National Museum Benin", "Mission Road Junction"]
+    },
+    {
+      "id": "sapele_rd_adesuwa",
+      "name": "Sapele Road — Adesuwa / Dumez Axis",
+      "corridor": "Sapele Road Corridor",
+      "zone_tier": "STANDARD_URBAN",
+      "lat": 6.3037,
+      "lng": 5.6222,
+      "landmarks": ["Adesuwa Junction", "Dumez Road", "Edo High Court Complex", "Sapele Road Flyover"]
+    }
+  ]
+}

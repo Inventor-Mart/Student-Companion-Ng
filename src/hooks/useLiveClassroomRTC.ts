@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { auth } from '../lib/firebase';
+import { auth, buildAppAuthHeader } from '../lib/firebase';
 import { getSuperAdminAuthHeader } from '../services/otaService';
 import type {
   BoardStickerNote,
@@ -776,7 +776,7 @@ export function useLiveClassroomRTC(options: UseLiveClassroomRTCOptions): UseLiv
           if (freshToken) {
             res = await fetch('/api/classroom/ice-config', {
               cache: 'no-store',
-              headers: { Authorization: `Bearer ${freshToken}` },
+              headers: buildAppAuthHeader(freshToken),
             });
           }
         }

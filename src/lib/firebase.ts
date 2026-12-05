@@ -739,13 +739,46 @@ export function getUserSessionToken(): string | null {
   }
 }
 
+export function isCloudRunPreviewHost(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.location.hostname.toLowerCase().endsWith('.run.app');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds the authentication header for Student Companion `/api/*` endpoints.
+ * On Cloud Run / AI Studio preview hosts (`*.run.app`), Google's edge proxy intercepts
+ * non-IAM JWTs inside the standard `Authorization` header with a raw 403 Forbidden before
+ * the request reaches Express, and AI Studio's preview iframe can lock `window.fetch`.
+ * Emitting `X-SC-Auth-Token` directly at the source bypasses edge interception reliably,
+ * while Render, Netlify, and Android APK continue using standard `Authorization: Bearer`.
+ */
+export function buildAppAuthHeader(token?: string | null): Record<string, string> {
+  const clean = String(token || '').trim();
+  if (!clean) return {};
+  const bare = clean.toLowerCase().startsWith('bearer ') ? clean.slice(7).trim() : clean;
+  if (!bare) return {};
+  if (isCloudRunPreviewHost()) {
+    return { 'X-SC-Auth-Token': bare };
+  }
+  return { Authorization: `Bearer ${bare}` };
+}
+
+export function hasAppAuthHeader(headers?: Record<string, string> | null): boolean {
+  if (!headers) return false;
+  return Boolean(headers.Authorization || headers['X-SC-Auth-Token']);
+}
+
 export async function getFirebaseAuthHeaders(): Promise<Record<string, string>> {
   try {
     const user = auth.currentUser;
     if (user) {
       const idToken = await user.getIdToken();
       if (idToken) {
-        return { Authorization: `Bearer ${idToken}` };
+        return buildAppAuthHeader(idToken);
       }
     }
   } catch {
@@ -755,11 +788,11 @@ export async function getFirebaseAuthHeaders(): Promise<Record<string, string>> 
     if (typeof window !== 'undefined') {
       const adminToken = window.sessionStorage.getItem('sc_ota_admin_token_v1');
       if (adminToken && adminToken.trim()) {
-        return { Authorization: `Bearer ${adminToken.trim()}` };
+        return buildAppAuthHeader(adminToken);
       }
       const userToken = window.sessionStorage.getItem(USER_SESSION_TOKEN_KEY);
       if (userToken && userToken.trim()) {
-        return { Authorization: `Bearer ${userToken.trim()}` };
+        return buildAppAuthHeader(userToken);
       }
     }
   } catch {
