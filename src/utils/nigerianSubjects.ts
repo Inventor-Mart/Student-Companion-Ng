@@ -1,4 +1,5 @@
 import type { NigerianHighestEducation } from '../types';
+import { assignTutorAppropriateZone } from './beninZoneMatcher';
 
 export const NIGERIAN_CURRICULUM_SUBJECTS: readonly string[] = [
   'English Language',
@@ -61,6 +62,13 @@ export const REPAIRED_TUTOR_COURSE = 'French Language';
 export const REPAIRED_TUTOR_CITY = 'Benin City';
 export const REPAIRED_TUTOR_STATE = 'Edo';
 export const REPAIRED_TUTOR_DEGREES: string[] = ['B.A. French Language, University of Benin'];
+export const REPAIRED_TUTOR_ZONE_ID = 'ugbowo_uniben_main_gate';
+export const REPAIRED_TUTOR_ZONE_NAME = 'Ugbowo — UNIBEN Main Gate / Ekosodin';
+export const REPAIRED_TUTOR_CORRIDOR = 'Ugbowo / UNIBEN Corridor';
+export const REPAIRED_TUTOR_ADDRESS = 'UNIBEN Main Gate Axis, Ugbowo, Benin City';
+export const REPAIRED_TUTOR_LANDMARK = 'UNIBEN Main Gate / Ekosodin Junction';
+export const REPAIRED_TUTOR_LAT = 6.3998;
+export const REPAIRED_TUTOR_LNG = 5.6099;
 
 const DEGREE_CANONICAL_MAP: Record<string, NigerianHighestEducation> = {
   nce: 'NCE',
@@ -469,6 +477,13 @@ export function repairSpecificTutorRecord<
     degrees: nextDegrees.length > 0 ? nextDegrees : [...REPAIRED_TUTOR_DEGREES],
     city: REPAIRED_TUTOR_CITY,
     state: REPAIRED_TUTOR_STATE,
+    address: td.address || REPAIRED_TUTOR_ADDRESS,
+    landmark: td.landmark || REPAIRED_TUTOR_LANDMARK,
+    zoneId: td.zoneId || REPAIRED_TUTOR_ZONE_ID,
+    zoneName: td.zoneName || REPAIRED_TUTOR_ZONE_NAME,
+    corridor: td.corridor || REPAIRED_TUTOR_CORRIDOR,
+    lat: typeof td.lat === 'number' ? td.lat : REPAIRED_TUTOR_LAT,
+    lng: typeof td.lng === 'number' ? td.lng : REPAIRED_TUTOR_LNG,
     tagline: nextTagline,
     bio: nextBio,
     subjectRepairVersion: SUBJECT_REPAIR_VERSION,
@@ -484,4 +499,35 @@ export function repairSpecificTutorRecord<
       tutorData: repairedTutorData
     }
   };
+}
+
+/**
+ * Universal auto-repair helper that fixes any registered tutor in the system
+ * into their appropriate Benin City micro-zone.
+ */
+export function repairAnyTutorRecord<
+  T extends { email?: string; role?: string; tutorData?: Record<string, any> }
+>(user: T): { user: T; changed: boolean } {
+  if (!user || user.role !== 'tutor') {
+    return { user, changed: false };
+  }
+
+  // 1. Run specific repair if Gladness Okpebho
+  const specific = repairSpecificTutorRecord(user);
+  const current = specific.user;
+  const currentTd = (current.tutorData && typeof current.tutorData === 'object' ? current.tutorData : {}) as Record<string, any>;
+
+  // 2. If tutor does not have a valid zoneId or address/landmark, assign via intelligent matcher
+  if (!currentTd.zoneId || !currentTd.address || !currentTd.landmark) {
+    const zonedTd = assignTutorAppropriateZone(currentTd);
+    return {
+      changed: true,
+      user: {
+        ...current,
+        tutorData: zonedTd
+      }
+    };
+  }
+
+  return specific;
 }

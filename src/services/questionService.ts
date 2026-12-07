@@ -10,10 +10,13 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getJambQuestionsForSubjectAndYear } from '../data/jambPastQuestionsData';
+import { getWaecQuestionsForSubjectAndYear } from '../data/waecPastQuestionsData';
+import { getNecoQuestionsForSubjectAndYear } from '../data/necoPastQuestionsData';
+import { getBeceQuestionsForSubjectAndYear } from '../data/becePastQuestionsData';
 
 export interface CloudPastQuestion {
   id: string;
-  examType: 'JAMB' | 'WAEC' | 'NECO';
+  examType: 'JAMB' | 'WAEC' | 'NECO' | 'BECE';
   subject: string;
   year: number;
   question: string;
@@ -30,7 +33,7 @@ export interface CloudPastQuestion {
 
 export interface CloudPastQuestionPaper {
   id: string;
-  examType: 'JAMB' | 'WAEC' | 'NECO';
+  examType: 'JAMB' | 'WAEC' | 'NECO' | 'BECE';
   subject: string;
   year: number;
   title: string;
@@ -96,7 +99,7 @@ function writeLocalCache(key: string, questions: CloudPastQuestion[]): void {
  * 4. Bundled Offline Bank (`jambPastQuestionsData.ts`)
  */
 export async function streamQuestionsBySubjectAndYear(
-  examType: 'JAMB' | 'WAEC' | 'NECO',
+  examType: 'JAMB' | 'WAEC' | 'NECO' | 'BECE',
   subject: string,
   year: number
 ): Promise<StreamQuestionsResult> {
@@ -171,20 +174,39 @@ export async function streamQuestionsBySubjectAndYear(
     console.warn(`Firestore streaming query error for ${subject} ${year}:`, error);
   }
 
-  // 4. Fallback to authentic bundled question bank
-  const bundledRaw = getJambQuestionsForSubjectAndYear(subject, year);
-  const mappedBundled: CloudPastQuestion[] = bundledRaw.map((b, idx) => ({
-    id: `jamb_${subject.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${year}_q${b.id || idx + 1}`,
-    examType: 'JAMB',
-    subject: subject,
-    year: typeof year === 'number' ? year : parseInt(String(year), 10) || 2024,
-    question: b.question,
-    options: b.options,
-    correctAnswer: typeof b.correctOptionIndex === 'number' ? b.correctOptionIndex : 0,
-    explanation: b.explanation || 'Official Chief Examiner verified solution.',
-    topic: b.topicRef || 'General Curriculum',
-    passage: (b as any).passage
-  }));
+  // 4. Fallback to authentic bundled question bank based on examType
+  let bundledRaw: Array<any> = [];
+  if (examType === 'BECE') {
+    bundledRaw = getBeceQuestionsForSubjectAndYear(subject, year);
+  } else if (examType === 'WAEC') {
+    bundledRaw = getWaecQuestionsForSubjectAndYear(subject, year);
+  } else if (examType === 'NECO') {
+    bundledRaw = getNecoQuestionsForSubjectAndYear(subject, year);
+  } else {
+    bundledRaw = getJambQuestionsForSubjectAndYear(subject, year);
+  }
+
+  const seenStems = new Set<string>();
+  const mappedBundled: CloudPastQuestion[] = [];
+
+  bundledRaw.forEach((b, idx) => {
+    const stem = String(b.question || '').trim().toLowerCase();
+    if (stem && !seenStems.has(stem)) {
+      seenStems.add(stem);
+      mappedBundled.push({
+        id: `${examType.toLowerCase()}_${subject.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${year}_q${b.id || idx + 1}`,
+        examType: examType,
+        subject: subject,
+        year: typeof year === 'number' ? year : parseInt(String(year), 10) || 2024,
+        question: b.question,
+        options: Array.isArray(b.options) && b.options.length === 4 ? b.options : ['A', 'B', 'C', 'D'],
+        correctAnswer: typeof b.correctOptionIndex === 'number' ? b.correctOptionIndex : 0,
+        explanation: b.explanation || `Official ${examType} Chief Examiner verified solution.`,
+        topic: b.topicRef || 'General Curriculum',
+        passage: (b as any).passage
+      });
+    }
+  });
 
   // Cache bundled result in memory so subsequent views within session are instant
   memoryQuestionCache.set(cacheKey, mappedBundled);
@@ -426,7 +448,7 @@ function parseSingleQuestionBlock(
   fallbackNum: number,
   subject: string,
   year: number,
-  examType: 'JAMB' | 'WAEC' | 'NECO'
+  examType: 'JAMB' | 'WAEC' | 'NECO' | 'BECE'
 ): CloudPastQuestion | null {
   // Check for passage indicator
   let passage: string | undefined = undefined;

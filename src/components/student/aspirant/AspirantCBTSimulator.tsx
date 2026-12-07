@@ -8,6 +8,7 @@ import {
 import { CBTExamResult, StoredMockExam, StoredMockQuestion } from '../../../types';
 import { playSound, triggerHaptic } from '../../../utils/audioSynthesis';
 import { AspirantSubscriptionModal } from './AspirantSubscriptionModal';
+import { SeniorExamPassUnlockModal } from './SeniorExamPassUnlockModal';
 import { useActiveExamBackGuard, useBackHandler } from '../../../lib/backNavigation';
 import { MathText } from '../../../utils/mathFormatter';
 import {
@@ -45,6 +46,7 @@ export const AspirantCBTSimulator: React.FC = () => {
     currentUser,
     aspirantGoal,
     isSuperAdmin,
+    isSeniorExamUnlocked,
     saveExamResult,
     addStudentXP,
     setActiveStudentTab,
@@ -85,6 +87,7 @@ export const AspirantCBTSimulator: React.FC = () => {
   } | null>(null);
 
   const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState<boolean>(false);
+  const [isSeniorPassModalOpen, setIsSeniorPassModalOpen] = useState<boolean>(false);
   const [lockedFeatureTitle, setLockedFeatureTitle] = useState<string>('Unlock All Complete Mock Exams');
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [calcDisplay, setCalcDisplay] = useState<string>('0');
@@ -93,13 +96,19 @@ export const AspirantCBTSimulator: React.FC = () => {
 
   const submittedOnceRef = useRef<boolean>(false);
 
+  const isAspirantClass = student?.classLevel === 'University Aspirant' || student?.classLevel === 'SS 3';
   const currentTier = aspirantGoal.tier || 'free';
-  const isPaidAspirant = isSuperAdmin || currentTier === 'basic' || currentTier === 'elite';
+  const isPaidAspirant = isSuperAdmin || isSeniorExamUnlocked || (isAspirantClass && (currentTier === 'basic' || currentTier === 'elite'));
 
   useBackHandler(
     isSubscriptionModalOpen,
     () => setIsSubscriptionModalOpen(false),
     'aspirant-cbt-upgrade-modal'
+  );
+  useBackHandler(
+    isSeniorPassModalOpen,
+    () => setIsSeniorPassModalOpen(false),
+    'aspirant-cbt-senior-pass-modal'
   );
   useBackHandler(
     showCalculator,
@@ -283,6 +292,10 @@ export const AspirantCBTSimulator: React.FC = () => {
   const handleOpenMockPaper = (exam: StoredMockExam) => {
     const unlocked = isPaidAspirant || exam.isFreeStarter;
     if (!unlocked) {
+      if (!isAspirantClass) {
+        setIsSeniorPassModalOpen(true);
+        return;
+      }
       setLockedFeatureTitle(
         exam.source === 'tournament'
           ? `Unlock Archived Tournament Paper (${exam.weekKey || exam.title})`
@@ -557,6 +570,30 @@ export const AspirantCBTSimulator: React.FC = () => {
           </div>
         )}
 
+        {/* Non-Aspirant Secondary Access Alert */}
+        {!isAspirantClass && !isSeniorExamUnlocked && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  {student?.classLevel || 'Secondary'} Student Pass
+                </span>
+                <span className="text-xs font-bold text-white">Full Mock WAEC/NECO/JAMB Simulator Access</span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Non-aspirant secondary students can unlock all national mock CBT papers for ₦5,000/month.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsSeniorPassModalOpen(true)}
+              className="py-2 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all shrink-0 cursor-pointer shadow-md"
+            >
+              Unlock 30-Day Pass (₦5,000)
+            </button>
+          </div>
+        )}
+
         {/* Board Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -734,6 +771,13 @@ export const AspirantCBTSimulator: React.FC = () => {
           onClose={() => setIsSubscriptionModalOpen(false)}
           defaultTier="basic"
           featureTitle={lockedFeatureTitle}
+        />
+
+        <SeniorExamPassUnlockModal
+          isOpen={isSeniorPassModalOpen}
+          onClose={() => setIsSeniorPassModalOpen(false)}
+          examType={boardFilter === 'ALL' || boardFilter === 'TOURNAMENT' ? 'JAMB' : boardFilter}
+          onSuccess={() => {}}
         />
       </div>
     );

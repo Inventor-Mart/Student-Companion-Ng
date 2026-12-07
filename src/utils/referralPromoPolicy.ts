@@ -45,17 +45,15 @@ export function getStudentTierPricing(
   now: Date = new Date()
 ): StudentTierPricingQuote {
   const basePrice = STUDENT_TIER_BASE_PRICES[plan] || 0;
-  const isSecondaryGeneralStudent = classLevel !== 'University Aspirant';
-  const promoWindowOpen = isReferralPromoActive(now);
-  const promoApplied = Boolean(hasReferralCode && isSecondaryGeneralStudent && promoWindowOpen && basePrice > 0);
+  // All registration/referral discounts removed; standard full pricing applies
+  const promoApplied = false;
+  const discountPercent = 0;
+  const finalPrice = basePrice;
+  const discountAmount = 0;
 
-  const discountPercent = promoApplied ? 20 : 0;
-  const finalPrice = promoApplied ? Math.round(basePrice * 0.8) : basePrice;
-  const discountAmount = basePrice - finalPrice;
-
-  // 10% commission calculated on discounted net amount actually paid
-  const ownerCommissionRatePercent = hasReferralCode && finalPrice > 0 ? 10 : 0;
-  const ownerCommissionNaira = ownerCommissionRatePercent > 0 ? Math.round((finalPrice * 10) / 100) : 0;
+  // 10% Growth Partner commission calculated on the full subscription price
+  const ownerCommissionRatePercent = hasReferralCode && basePrice > 0 ? 10 : 0;
+  const ownerCommissionNaira = ownerCommissionRatePercent > 0 ? Math.round((basePrice * 10) / 100) : 0;
 
   return {
     plan,

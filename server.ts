@@ -3226,14 +3226,13 @@ app.get('/api/partners/validate-referral', async (req, res) => {
       });
     }
 
-    const promoActive = isReferralPromoActive();
     return res.json({
       valid: true,
       referralCode: partner.referralCode,
       partnerId: partner.partnerId,
       partnerName: partner.partnerName,
-      promoActive,
-      studentDiscountPercent: promoActive ? 20 : 0,
+      promoActive: false,
+      studentDiscountPercent: 0,
       commissionRatePercent: partner.commissionRatePercent
     });
   } catch (err: any) {
@@ -4512,7 +4511,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
       const termExpiresAt = getAcademicTermEndDate();
       const planName = (plan || 'basic').toLowerCase() as 'free' | 'basic' | 'standard' | 'elite';
 
-      // Verify minimum payable amount against promo policy (allows 20% referral discount through Jan 3, 2027)
+      // Verify minimum payable amount against standard tier pricing (registration discounts removed)
       const hasSuppliedOrBoundRef = Boolean(referralCode || referralMemoryStore.bindings[cleanStudentId]);
       const expectedQuote = getStudentTierPricing(planName, hasSuppliedOrBoundRef, classLevel);
       if (Number(amountNaira) < expectedQuote.finalPriceNaira) {
@@ -5205,6 +5204,78 @@ app.post('/api/entitlements/unlock-with-wallet', async (req, res) => {
       syncWalletLedgerToFirestore(debitRes.wallet, debitRes.transaction, idToken),
     ]);
 
+    return res.json({
+      success: true,
+      entitlements: studentEntry,
+      wallet: debitRes.wallet,
+      reference: verifiedRef,
+    });
+  }
+
+  if (action === 'bece_pass') {
+    const fee = 5000;
+    const debitRes = debitWalletLedger({
+      userId: verifiedUser.uid,
+      amountNaira: fee,
+      description: 'Unlocked BECE 10-Year Past Questions Archive (Termly Pass)',
+      reference: verifiedRef,
+      purpose: 'bece_pass',
+    });
+    if (!debitRes.ok) {
+      return res.status(400).json({ success: false, error: debitRes.error });
+    }
+    const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+    studentEntry.becePass = {
+      isUnlocked: true,
+      unlockedAt: nowIso,
+      expiresAt,
+      paymentMethod: 'escrow_wallet',
+      paymentReference: verifiedRef,
+      amountNaira: fee,
+      passType: 'bece_termly',
+    };
+    studentEntry.lastPaymentReference = verifiedRef;
+    studentEntry.updatedAt = nowIso;
+    await Promise.all([
+      syncStudentLedgerToFirestore(studentEntry, idToken),
+      syncWalletLedgerToFirestore(debitRes.wallet, debitRes.transaction, idToken),
+    ]);
+    return res.json({
+      success: true,
+      entitlements: studentEntry,
+      wallet: debitRes.wallet,
+      reference: verifiedRef,
+    });
+  }
+
+  if (action === 'senior_exam_pass') {
+    const fee = 5000;
+    const debitRes = debitWalletLedger({
+      userId: verifiedUser.uid,
+      amountNaira: fee,
+      description: 'Unlocked WAEC / NECO / JAMB Questions & Mock CBT (Monthly Pass)',
+      reference: verifiedRef,
+      purpose: 'senior_exam_pass',
+    });
+    if (!debitRes.ok) {
+      return res.status(400).json({ success: false, error: debitRes.error });
+    }
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    studentEntry.seniorExamPass = {
+      isUnlocked: true,
+      unlockedAt: nowIso,
+      expiresAt,
+      paymentMethod: 'escrow_wallet',
+      paymentReference: verifiedRef,
+      amountNaira: fee,
+      passType: 'senior_exam_monthly',
+    };
+    studentEntry.lastPaymentReference = verifiedRef;
+    studentEntry.updatedAt = nowIso;
+    await Promise.all([
+      syncStudentLedgerToFirestore(studentEntry, idToken),
+      syncWalletLedgerToFirestore(debitRes.wallet, debitRes.transaction, idToken),
+    ]);
     return res.json({
       success: true,
       entitlements: studentEntry,
@@ -9320,6 +9391,405 @@ app.post('/api/auth/verify-otp-login', async (req, res) => {
       success: false,
       authenticated: false,
       error: err?.message || 'Unable to verify login code.'
+    });
+  }
+});
+
+// =========================================================================
+// FRICTIONLESS GUEST TRIAL CLAIM & PHONE + 4-DIGIT PIN SIGN-IN
+// =========================================================================
+interface PhonePinAccountRecord {
+  userId: string;
+  phone: string;
+  recoveryEmail?: string;
+  role: 'student' | 'parent';
+  fullName: string;
+  saltHex: string;
+  pinHashHex: string;
+  userProfile: Record<string, any>;
+  studentData?: Record<string, any>;
+  updatedAt: string;
+}
+
+const PHONE_PIN_STORE_PATH = path.resolve(process.cwd(), 'data', 'phone_pin_accounts.json');
+const phonePinRegistry = new Map<string, PhonePinAccountRecord>();
+const phonePinAttemptTracker = new Map<string, { attempts: number; lockedUntil: number }>();
+const phonePinResetChallenges = new Map<
+  string,
+  { codeHashHex: string; saltHex: string; expiresAt: number; attempts: number }
+>();
+
+function maskRecoveryEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return email;
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}***@${domain}`;
+}
+
+function loadPhonePinRegistry(): void {
+  try {
+    if (fs.existsSync(PHONE_PIN_STORE_PATH)) {
+      const raw = fs.readFileSync(PHONE_PIN_STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [phone, rec] of Object.entries(parsed)) {
+          if (rec && typeof rec === 'object' && (rec as any).pinHashHex && (rec as any).saltHex) {
+            phonePinRegistry.set(phone, rec as PhonePinAccountRecord);
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
+function savePhonePinRegistry(): void {
+  try {
+    const dir = path.dirname(PHONE_PIN_STORE_PATH);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const obj: Record<string, PhonePinAccountRecord> = {};
+    for (const [phone, rec] of phonePinRegistry.entries()) {
+      obj[phone] = rec;
+    }
+    fs.writeFileSync(PHONE_PIN_STORE_PATH, JSON.stringify(obj, null, 2), 'utf8');
+  } catch {}
+}
+
+function hashPhonePin(pin: string, saltHex: string): string {
+  return crypto.scryptSync(pin, saltHex, 32).toString('hex');
+}
+
+function verifyPhonePinHash(pin: string, saltHex: string, expectedHashHex: string): boolean {
+  try {
+    const computed = Buffer.from(hashPhonePin(pin, saltHex), 'hex');
+    const expected = Buffer.from(expectedHashHex, 'hex');
+    if (computed.length !== expected.length) return false;
+    return crypto.timingSafeEqual(computed, expected);
+  } catch {
+    return false;
+  }
+}
+
+loadPhonePinRegistry();
+
+app.post('/api/auth/claim-trial', async (req, res) => {
+  try {
+    const { fullName, phone, pin, recoveryEmail, role, classLevel, stream, studentSnapshot } = req.body || {};
+    const cleanName = String(fullName || '').trim();
+    const normalizedPhone = normalizeNigerianPhone(String(phone || ''));
+    const cleanPin = String(pin || '').trim();
+    const cleanRecoveryEmail = String(recoveryEmail || '').trim().toLowerCase();
+    const cleanRole: 'student' | 'parent' = role === 'parent' ? 'parent' : 'student';
+
+    if (cleanName.length < 2) {
+      return res.status(400).json({ success: false, error: 'Please provide your full name.' });
+    }
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid 11-digit Nigerian phone or WhatsApp number.'
+      });
+    }
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return res.status(400).json({ success: false, error: 'Security PIN must be exactly 4 digits.' });
+    }
+    if (cleanRecoveryEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanRecoveryEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid recovery email address or leave it blank.'
+      });
+    }
+
+    const existing = phonePinRegistry.get(normalizedPhone);
+    if (existing) {
+      const pinMatches = verifyPhonePinHash(cleanPin, existing.saltHex, existing.pinHashHex);
+      if (!pinMatches) {
+        return res.status(409).json({
+          success: false,
+          error:
+            'This phone number already has a saved account. Switch to "Phone & PIN Sign In" and enter your existing 4-digit PIN.'
+        });
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const userId = existing?.userId || `pin-${normalizedPhone}`;
+    const finalRecoveryEmail = cleanRecoveryEmail || existing?.recoveryEmail || undefined;
+    const pseudoEmail = finalRecoveryEmail || `${normalizedPhone}@phone.scnigeria.ng`;
+    const lockedClass = String(
+      existing?.studentData?.lockedClassLevel ||
+        studentSnapshot?.lockedClassLevel ||
+        classLevel ||
+        'JSS 1'
+    );
+    const inferredStream = String(
+      stream || (lockedClass.startsWith('JSS') ? 'Junior' : 'Science')
+    );
+
+    const trialStartedAt =
+      existing?.studentData?.trialStartedAt || studentSnapshot?.trialStartedAt || nowIso;
+    const trialExpiresAt =
+      existing?.studentData?.trialExpiresAt ||
+      studentSnapshot?.trialExpiresAt ||
+      new Date(new Date(trialStartedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const mergedStudentData =
+      cleanRole === 'student'
+        ? {
+            ...(existing?.studentData || {}),
+            ...(studentSnapshot && typeof studentSnapshot === 'object' ? studentSnapshot : {}),
+            id: userId,
+            name: cleanName,
+            phone: normalizedPhone,
+            classLevel: lockedClass,
+            stream: inferredStream,
+            lockedClassLevel: lockedClass,
+            isGuestTrial: false,
+            trialStartedAt,
+            trialExpiresAt,
+            xp: Math.max(
+              Number(existing?.studentData?.xp || 0),
+              Number(studentSnapshot?.xp || 0)
+            )
+          }
+        : undefined;
+
+    const userProfile = {
+      ...(existing?.userProfile || {}),
+      id: userId,
+      role: cleanRole,
+      fullName: cleanName,
+      email: pseudoEmail,
+      phone: normalizedPhone,
+      ...(finalRecoveryEmail ? { recoveryEmail: finalRecoveryEmail } : {}),
+      emailVerified: true,
+      createdAt: existing?.userProfile?.createdAt || nowIso,
+      legalConsent: existing?.userProfile?.legalConsent || {
+        agreed: true,
+        agreedAt: nowIso,
+        version: '2026-v1',
+        role: cleanRole
+      },
+      ...(mergedStudentData ? { studentData: mergedStudentData } : {})
+    };
+
+    const saltHex = existing?.saltHex || crypto.randomBytes(16).toString('hex');
+    const pinHashHex = existing?.pinHashHex || hashPhonePin(cleanPin, saltHex);
+
+    phonePinRegistry.set(normalizedPhone, {
+      userId,
+      phone: normalizedPhone,
+      recoveryEmail: finalRecoveryEmail,
+      role: cleanRole,
+      fullName: cleanName,
+      saltHex,
+      pinHashHex,
+      userProfile,
+      studentData: mergedStudentData,
+      updatedAt: nowIso
+    });
+    savePhonePinRegistry();
+
+    upsertServerUser(userProfile as any, { defaultSource: 'backend' });
+    const sessionToken = issueUserSessionToken(userId, pseudoEmail);
+
+    return res.json({
+      success: true,
+      userId,
+      userProfile,
+      studentData: mergedStudentData,
+      sessionToken
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Could not save your trial progress right now.'
+    });
+  }
+});
+
+app.post('/api/auth/pin-signin', async (req, res) => {
+  try {
+    const { phone, pin } = req.body || {};
+    const normalizedPhone = normalizeNigerianPhone(String(phone || ''));
+    const cleanPin = String(pin || '').trim();
+
+    if (!normalizedPhone || !/^\d{4}$/.test(cleanPin)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid 11-digit Nigerian phone number and your 4-digit PIN.'
+      });
+    }
+
+    const now = Date.now();
+    const tracker = phonePinAttemptTracker.get(normalizedPhone);
+    if (tracker && tracker.lockedUntil > now) {
+      const waitSec = Math.ceil((tracker.lockedUntil - now) / 1000);
+      return res.status(429).json({
+        success: false,
+        error: `Too many wrong PIN attempts. Please wait ${waitSec} seconds and try again.`
+      });
+    }
+
+    const record = phonePinRegistry.get(normalizedPhone);
+    if (!record || !verifyPhonePinHash(cleanPin, record.saltHex, record.pinHashHex)) {
+      const nextAttempts = (tracker?.attempts || 0) + 1;
+      phonePinAttemptTracker.set(normalizedPhone, {
+        attempts: nextAttempts,
+        lockedUntil: nextAttempts >= 5 ? now + 5 * 60 * 1000 : 0
+      });
+      return res.status(401).json({
+        success: false,
+        error: 'Phone number or 4-digit PIN is incorrect.'
+      });
+    }
+
+    phonePinAttemptTracker.delete(normalizedPhone);
+    const sessionToken = issueUserSessionToken(
+      record.userId,
+      String(record.userProfile?.email || `${normalizedPhone}@phone.scnigeria.ng`)
+    );
+
+    return res.json({
+      success: true,
+      userProfile: record.userProfile,
+      studentData: record.studentData,
+      sessionToken
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Unable to sign in with Phone & PIN.'
+    });
+  }
+});
+
+app.post('/api/auth/pin-reset/send', async (req, res) => {
+  try {
+    const normalizedPhone = normalizeNigerianPhone(String(req.body?.phone || ''));
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid 11-digit Nigerian phone number.'
+      });
+    }
+
+    const record = phonePinRegistry.get(normalizedPhone);
+    if (!record) {
+      return res.status(404).json({
+        success: false,
+        error: 'No saved Phone & PIN account was found for that number.'
+      });
+    }
+
+    const recoveryEmail = (record.recoveryEmail || '').trim().toLowerCase();
+    if (!recoveryEmail || recoveryEmail.endsWith('@phone.scnigeria.ng')) {
+      return res.status(400).json({
+        success: false,
+        error:
+          'No recovery email was saved on this phone account. Please contact Student Companion support or sign up with an email.'
+      });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const saltHex = crypto.randomBytes(16).toString('hex');
+    const codeHashHex = hashPhonePin(code, saltHex);
+
+    phonePinResetChallenges.set(normalizedPhone, {
+      codeHashHex,
+      saltHex,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0
+    });
+
+    const delivery = await dispatchOtpEmail({
+      email: recoveryEmail,
+      code,
+      name: record.fullName || 'Scholar',
+      purpose: 'login'
+    });
+
+    if (!delivery.success) {
+      return res.status(delivery.status || 503).json({
+        success: false,
+        error: delivery.error || 'Email recovery delivery is currently unavailable. Please try again shortly.'
+      });
+    }
+
+    return res.json({
+      success: true,
+      maskedEmail: maskRecoveryEmail(recoveryEmail),
+      message: `A 6-digit PIN recovery code was emailed to ${maskRecoveryEmail(recoveryEmail)}.`
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Unable to send PIN recovery code.'
+    });
+  }
+});
+
+app.post('/api/auth/pin-reset/apply', async (req, res) => {
+  try {
+    const normalizedPhone = normalizeNigerianPhone(String(req.body?.phone || ''));
+    const cleanCode = String(req.body?.code || '').trim();
+    const cleanNewPin = String(req.body?.newPin || '').trim();
+
+    if (!normalizedPhone || !/^\d{6}$/.test(cleanCode) || !/^\d{4}$/.test(cleanNewPin)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter your phone number, 6-digit email code, and a new 4-digit PIN.'
+      });
+    }
+
+    const record = phonePinRegistry.get(normalizedPhone);
+    const challenge = phonePinResetChallenges.get(normalizedPhone);
+    if (!record || !challenge || challenge.expiresAt < Date.now()) {
+      phonePinResetChallenges.delete(normalizedPhone);
+      return res.status(400).json({
+        success: false,
+        error: 'Recovery code expired or not requested. Please request a fresh 6-digit code.'
+      });
+    }
+
+    if (challenge.attempts >= 5) {
+      phonePinResetChallenges.delete(normalizedPhone);
+      return res.status(429).json({
+        success: false,
+        error: 'Too many invalid recovery attempts. Please request a new 6-digit code.'
+      });
+    }
+
+    const codeValid = verifyPhonePinHash(cleanCode, challenge.saltHex, challenge.codeHashHex);
+    if (!codeValid) {
+      challenge.attempts += 1;
+      phonePinResetChallenges.set(normalizedPhone, challenge);
+      return res.status(401).json({
+        success: false,
+        error: 'The 6-digit recovery code is incorrect.'
+      });
+    }
+
+    const nextSaltHex = crypto.randomBytes(16).toString('hex');
+    const nextPinHashHex = hashPhonePin(cleanNewPin, nextSaltHex);
+    record.saltHex = nextSaltHex;
+    record.pinHashHex = nextPinHashHex;
+    record.updatedAt = new Date().toISOString();
+    phonePinRegistry.set(normalizedPhone, record);
+    savePhonePinRegistry();
+
+    phonePinResetChallenges.delete(normalizedPhone);
+    phonePinAttemptTracker.delete(normalizedPhone);
+
+    return res.json({
+      success: true,
+      message: 'Your 4-digit PIN has been reset.'
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Unable to reset your 4-digit PIN right now.'
     });
   }
 });

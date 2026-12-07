@@ -39,6 +39,24 @@ export interface VerifiedStudentLedgerEntry {
     paymentReference?: string;
     tutorCreditsNaira: number;
   };
+  becePass?: {
+    isUnlocked: boolean;
+    unlockedAt: string;
+    expiresAt: string;
+    paymentMethod: 'escrow_wallet' | 'direct_paystack';
+    paymentReference?: string;
+    amountNaira: number;
+    passType: 'bece_termly' | 'senior_exam_monthly';
+  };
+  seniorExamPass?: {
+    isUnlocked: boolean;
+    unlockedAt: string;
+    expiresAt: string;
+    paymentMethod: 'escrow_wallet' | 'direct_paystack';
+    paymentReference?: string;
+    amountNaira: number;
+    passType: 'bece_termly' | 'senior_exam_monthly';
+  };
   xp: number;
   rank: string;
   streakDays: number;
@@ -139,6 +157,12 @@ export async function hydrateStudentLedgerFromFirestore(
     if (remote.addOns && typeof remote.addOns === 'object') {
       entry.addOns = { ...entry.addOns, ...remote.addOns };
     }
+    if (remote.becePass && typeof remote.becePass === 'object') {
+      entry.becePass = { ...entry.becePass, ...remote.becePass };
+    }
+    if (remote.seniorExamPass && typeof remote.seniorExamPass === 'object') {
+      entry.seniorExamPass = { ...entry.seniorExamPass, ...remote.seniorExamPass };
+    }
     if (typeof remote.xp === 'number') entry.xp = Math.max(entry.xp, remote.xp);
     if (typeof remote.rank === 'string') entry.rank = remote.rank;
     if (typeof remote.streakDays === 'number') entry.streakDays = Math.max(entry.streakDays, remote.streakDays);
@@ -165,6 +189,8 @@ export async function syncStudentLedgerToFirestore(
       lastSubscribedAt: entry.lastSubscribedAt,
       lastPaymentReference: entry.lastPaymentReference,
       addOns: entry.addOns,
+      becePass: entry.becePass,
+      seniorExamPass: entry.seniorExamPass,
       xp: entry.xp,
       rank: entry.rank,
       streakDays: entry.streakDays,

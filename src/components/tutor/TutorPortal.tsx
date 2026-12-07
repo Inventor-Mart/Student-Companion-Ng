@@ -28,7 +28,8 @@ import {
   VolumeX,
   Camera,
   Loader2,
-  Radio
+  Radio,
+  Sparkles
 } from 'lucide-react';
 import { TutorDispatchInbox } from './TutorDispatchInbox';
 
@@ -56,6 +57,12 @@ import {
   calculateTutorBookingSplit,
   getBookingFinancialSplit
 } from '../../utils/platformLegalAndFees';
+import {
+  getAllBeninZones,
+  getBeninZoneById,
+  BENIN_ZONES_CONFIG
+} from '../../utils/zonePricing';
+import { matchBeninZoneByLandmark } from '../../utils/beninZoneMatcher';
 
 type TutorTab = 'overview' | 'dispatch' | 'sessions' | 'profile' | 'chat';
 type TutorSheet = 'earnings' | 'profile-core' | 'profile-credentials' | 'profile-exams' | 'timetable' | null;
@@ -181,8 +188,27 @@ export const TutorPortal: React.FC = () => {
   );
   const [editInstitution, setEditInstitution] = useState<string>(tutorData?.institution || '');
   const [editCourseOfStudy, setEditCourseOfStudy] = useState<string>(tutorData?.courseOfStudy || '');
-  const [editCity, setEditCity] = useState<string>(tutorData?.city || 'Lagos');
-  const [editState, setEditState] = useState<string>(tutorData?.state || 'Lagos');
+  const [editCity, setEditCity] = useState<string>(tutorData?.city || 'Benin City');
+  const [editState, setEditState] = useState<string>(tutorData?.state || 'Edo');
+  const [editAddress, setEditAddress] = useState<string>(tutorData?.address || '');
+  const [editLandmark, setEditLandmark] = useState<string>(tutorData?.landmark || '');
+  const [editZoneId, setEditZoneId] = useState<string>(tutorData?.zoneId || 'egbaen_market_core');
+  const [editZoneManualOverride, setEditZoneManualOverride] = useState<boolean>(false);
+  const [autoMatchedZoneInfo, setAutoMatchedZoneInfo] = useState<{ zoneId: string; zoneName: string; corridor: string } | null>(null);
+
+  useEffect(() => {
+    if (editZoneManualOverride) return;
+    if (!editAddress.trim() && !editLandmark.trim()) return;
+    const match = matchBeninZoneByLandmark({
+      address: editAddress,
+      landmark: editLandmark,
+      city: editCity
+    });
+    if (match) {
+      setEditZoneId(match.zoneId);
+      setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
+    }
+  }, [editAddress, editLandmark, editCity, editZoneManualOverride]);
   const [editTagline, setEditTagline] = useState<string>(
     tutorData?.tagline || `${tutorSpecialization} (Prep Specialist)`
   );
@@ -292,6 +318,9 @@ export const TutorPortal: React.FC = () => {
     }
     if (tutorData.city) setEditCity(tutorData.city);
     if (tutorData.state) setEditState(tutorData.state);
+    if (tutorData.address !== undefined) setEditAddress(tutorData.address);
+    if (tutorData.landmark !== undefined) setEditLandmark(tutorData.landmark);
+    if (tutorData.zoneId) setEditZoneId(tutorData.zoneId);
     if (tutorData.tagline) setEditTagline(tutorData.tagline);
     if (tutorData.bio) setEditBio(tutorData.bio);
     if (typeof tutorData.hourlyRate === 'number') setEditHourlyRate(tutorData.hourlyRate);
@@ -309,6 +338,9 @@ export const TutorPortal: React.FC = () => {
     tutorData?.courseOfStudy,
     tutorData?.city,
     tutorData?.state,
+    tutorData?.address,
+    tutorData?.landmark,
+    tutorData?.zoneId,
     JSON.stringify(tutorData?.degrees || []),
     JSON.stringify(tutorData?.proficientSubjects || [])
   ]);
@@ -355,6 +387,7 @@ export const TutorPortal: React.FC = () => {
     }
 
     const nowIso = new Date().toISOString();
+    const selectedZone = getBeninZoneById(editZoneId);
 
     updateTutorProfile({
       proficientSubjects: cleanSubjects,
@@ -363,8 +396,15 @@ export const TutorPortal: React.FC = () => {
       qualification: resolvedQual,
       institution: cleanInst,
       courseOfStudy: cleanCourse,
-      city: editCity.trim() || 'Lagos',
-      state: editState.trim() || 'Lagos',
+      city: editCity.trim() || 'Benin City',
+      state: editState.trim() || 'Edo',
+      address: editAddress.trim(),
+      landmark: editLandmark.trim(),
+      zoneId: editZoneId,
+      zoneName: selectedZone?.name || '',
+      corridor: selectedZone?.corridor || '',
+      lat: selectedZone?.lat,
+      lng: selectedZone?.lng,
       tagline: editTagline.trim() || `${resolvedSpecialization} Specialist`,
       bio: editBio.trim(),
       hourlyRate: Number(editHourlyRate) || 3500,
@@ -1964,6 +2004,97 @@ export const TutorPortal: React.FC = () => {
                         className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
                       />
                     </div>
+                  </div>
+
+                  {/* Street Address & Nearest Landmark */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-200 block mb-1">
+                        Street Address (House &amp; Street Name)
+                      </label>
+                      <input
+                        type="text"
+                        value={editAddress}
+                        onChange={e => setEditAddress(e.target.value)}
+                        placeholder="e.g. 14 Boundary Road, GRA"
+                        className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-400 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-200 block mb-1">
+                        Closest Landmark / Bus Stop
+                      </label>
+                      <input
+                        type="text"
+                        value={editLandmark}
+                        onChange={e => setEditLandmark(e.target.value)}
+                        placeholder="e.g. Opposite High Court Gate"
+                        className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Benin City Micro-Zone & Corridor Selector */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold text-slate-200">
+                        Home Micro-Zone &amp; Corridor (Neighborhood Matching)
+                      </label>
+                      <span className="text-[10px] text-[#84CC16] font-semibold">Matched with Local Families</span>
+                    </div>
+                    <select
+                      value={editZoneId}
+                      onChange={e => {
+                        setEditZoneId(e.target.value);
+                        setEditZoneManualOverride(true);
+                      }}
+                      className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
+                    >
+                      {BENIN_ZONES_CONFIG.corridor_groups.map(corridor => {
+                        const zonesInCorridor = getAllBeninZones().filter(z => z.corridor === corridor);
+                        return (
+                          <optgroup key={corridor} label={corridor}>
+                            {zonesInCorridor.map(z => (
+                              <option key={z.id} value={z.id}>
+                                {z.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        );
+                      })}
+                    </select>
+                    {autoMatchedZoneInfo && !editZoneManualOverride && (
+                      <div className="mt-1.5 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-[11px] text-emerald-300">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          Auto-matched from address/landmark: <strong>{autoMatchedZoneInfo.zoneName}</strong> ({autoMatchedZoneInfo.corridor})
+                        </span>
+                        <span className="text-[10px] text-emerald-400 font-mono">Auto-assigned</span>
+                      </div>
+                    )}
+                    {editZoneManualOverride && (
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Manual corridor override active</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditZoneManualOverride(false);
+                            const match = matchBeninZoneByLandmark({
+                              address: editAddress,
+                              landmark: editLandmark,
+                              city: editCity
+                            });
+                            if (match) {
+                              setEditZoneId(match.zoneId);
+                              setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
+                            }
+                          }}
+                          className="text-[#84CC16] hover:underline font-medium cursor-pointer"
+                        >
+                          Auto-match from landmark
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div>

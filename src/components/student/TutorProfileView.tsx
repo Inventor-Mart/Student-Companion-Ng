@@ -164,7 +164,9 @@ export const TutorProfileView: React.FC<TutorProfileViewProps> = ({
                 <span aria-hidden="true" className="text-slate-600">·</span>
                 <span className="flex items-center gap-1">
                   <MapPin className="w-3 h-3 text-slate-400" />
-                  {formatDisplayLocationWithState(tutor.location, tutor.state)}
+                  {tutor.landmark
+                    ? `${tutor.landmark}, ${tutor.zoneName || tutor.location}`
+                    : tutor.zoneName || formatDisplayLocationWithState(tutor.location, tutor.state)}
                 </span>
                 {tutor.experienceYears && (
                   <>

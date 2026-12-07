@@ -14,7 +14,8 @@ import {
   X,
   ChevronUp,
   Volume2,
-  VolumeX
+  VolumeX,
+  Award
 } from 'lucide-react';
 import { OTAFeatureKey } from '../../types';
 import { PausedBadge } from '../common/AppUpdateGate';
@@ -86,12 +87,13 @@ export const StudentBottomNav: React.FC = () => {
       | 'competitions'
       | 'aspirant-cbt'
       | 'aspirant-past-questions'
+      | 'bece-past-questions'
       | 'mock-tournaments'
       | 'admission-guide';
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     color: string;
-    featureKey: OTAFeatureKey;
+    featureKey?: OTAFeatureKey;
   }> = isAspirant
     ? [
         { id: 'aspirant-cbt', label: 'CBT Mock Simulator', icon: Trophy, color: 'text-[#84CC16] bg-[#84CC16]/10 border-[#84CC16]/30', featureKey: 'aspirantHub' },
@@ -102,6 +104,7 @@ export const StudentBottomNav: React.FC = () => {
         { id: 'ai-coach', label: 'AI Study Coach', icon: Sparkles, color: 'text-[#FF5B00] bg-[#FF5B00]/10 border-[#FF5B00]/30', featureKey: 'aiCoach' },
       ]
     : [
+        { id: 'bece-past-questions', label: 'BECE Past Questions (2015–2024)', icon: Award, color: 'text-amber-400 bg-amber-400/10 border-amber-400/30' },
         { id: 'ai-coach', label: 'AI Study Coach', icon: Sparkles, color: 'text-[#84CC16] bg-[#84CC16]/10 border-[#84CC16]/30', featureKey: 'aiCoach' },
         { id: 'cbt', label: 'CBT Exam Drills', icon: Trophy, color: 'text-[#FF5B00] bg-[#FF5B00]/10 border-[#FF5B00]/30', featureKey: 'cbtExams' },
         { id: 'exam-prep', label: 'Prepare For Exam', icon: Calendar, color: 'text-amber-400 bg-amber-400/10 border-amber-400/30', featureKey: 'examPrep' },
@@ -226,7 +229,7 @@ export const StudentBottomNav: React.FC = () => {
                 {secondaryHubs.map((hub) => {
                   const Icon = hub.icon;
                   const isActive = activeStudentTab === hub.id;
-                  const isPaused = !isFeatureEnabled(hub.featureKey);
+                  const isPaused = hub.featureKey ? !isFeatureEnabled(hub.featureKey) : false;
                   return (
                     <button
                       key={hub.id}

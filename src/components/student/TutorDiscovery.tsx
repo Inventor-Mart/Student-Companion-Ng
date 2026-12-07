@@ -102,7 +102,9 @@ export const TutorDiscovery: React.FC = () => {
     getStudentClassroomEligibility,
     getBookingJoinStatus,
     parentWallet,
-    currentUserProfile
+    currentUserProfile,
+    isGuestSession,
+    openSaveProgressModal
   } = useApp();
 
   const [viewMode, setViewMode] = useState<'map' | 'list'>('list');
@@ -198,8 +200,13 @@ export const TutorDiscovery: React.FC = () => {
         avatarUrl: currentUserProfile.avatarUrl || '',
         bio: td.bio || 'Registered educator available for 1-on-1 tutoring.',
         availableDays: ['Mondays', 'Wednesdays', 'Saturdays'],
-        lat: 6.6018,
-        lng: 3.3515,
+        lat: typeof td.lat === 'number' ? td.lat : 6.3350,
+        lng: typeof td.lng === 'number' ? td.lng : 5.6037,
+        address: td.address,
+        landmark: td.landmark,
+        zoneId: td.zoneId,
+        zoneName: td.zoneName,
+        corridor: td.corridor,
         experienceYears: td.experienceYearsRange === '5+ years' ? 6 : td.experienceYearsRange === '3-5 years' ? 4 : 2,
         degrees:
           td.degrees && td.degrees.length > 0
@@ -258,6 +265,13 @@ export const TutorDiscovery: React.FC = () => {
     playSound.tileTap();
     setBookingError(null);
     if (!selectedTutorForBooking) return;
+
+    if (isGuestSession) {
+      openSaveProgressModal(
+        `Save your details with Phone/WhatsApp + 4-digit PIN to complete booking ${selectedTutorForBooking.name} and keep your booking history.`
+      );
+      return;
+    }
 
     if (bookingType === 'physical' && !verifiedAddress) {
       setIsAddressModalOpen(true);
@@ -531,6 +545,19 @@ export const TutorDiscovery: React.FC = () => {
                 <span>Grid</span>
               </button>
             </div>
+          </div>
+
+          {/* Democratic Free-Tier Access Banner */}
+          <div className="rounded-2xl bg-[#14203D] border border-blue-500/30 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#84CC16]" />
+              <span className="text-slate-200">
+                <strong className="text-white font-bold">Open to All Students:</strong> Secondary school students and WAEC / NECO / JAMB candidates on free tier can browse and book verified tutors anytime.
+              </span>
+            </div>
+            <span className="text-[11px] font-bold text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-lg border border-amber-500/20 whitespace-nowrap shrink-0">
+              Pay-per-session escrow
+            </span>
           </div>
 
           {/* =========================================================================

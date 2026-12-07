@@ -65,6 +65,13 @@ import {
   resendFirebaseVerificationEmail,
   checkFirebaseEmailVerified
 } from '../../lib/firebase';
+import {
+  getAllBeninZones,
+  getBeninZoneById,
+  BENIN_ZONES_CONFIG,
+  type BeninZone
+} from '../../utils/zonePricing';
+import { matchBeninZoneByLandmark } from '../../utils/beninZoneMatcher';
 
 interface SignUpPageProps {
   onBackToSignIn: () => void;
@@ -213,7 +220,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
         message:
           classLevel === 'University Aspirant'
             ? `Code verified (${res.partnerName}). Unlocks 2GB data or ₦500 cashback on your first paid Aspirant pass.`
-            : `Code verified (${res.partnerName}). Unlocks 20% off JSS 1–SS 3 Student Tiers through Jan 3, 2027.`
+            : `Code verified (${res.partnerName}). Partner linked for official accreditation and academic support.`
       });
     } else {
       setReferralCheckFeedback({
@@ -364,8 +371,27 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
   const [tutorStage, setTutorStage] = useState<1 | 2 | 3>(1);
   const [middleName, setMiddleName] = useState('');
   const [tutorGender, setTutorGender] = useState<'Male' | 'Female' | 'Prefer not to say'>('Male');
-  const [tutorCity, setTutorCity] = useState('');
-  const [tutorState, setTutorState] = useState('Lagos');
+  const [tutorCity, setTutorCity] = useState('Benin City');
+  const [tutorState, setTutorState] = useState('Edo');
+  const [tutorAddress, setTutorAddress] = useState('');
+  const [tutorLandmark, setTutorLandmark] = useState('');
+  const [tutorZoneId, setTutorZoneId] = useState('egbaen_market_core');
+  const [tutorZoneManualOverride, setTutorZoneManualOverride] = useState(false);
+  const [autoMatchedZoneInfo, setAutoMatchedZoneInfo] = useState<{ zoneId: string; zoneName: string; corridor: string } | null>(null);
+
+  useEffect(() => {
+    if (tutorZoneManualOverride) return;
+    if (!tutorAddress.trim() && !tutorLandmark.trim()) return;
+    const match = matchBeninZoneByLandmark({
+      address: tutorAddress,
+      landmark: tutorLandmark,
+      city: tutorCity
+    });
+    if (match) {
+      setTutorZoneId(match.zoneId);
+      setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
+    }
+  }, [tutorAddress, tutorLandmark, tutorCity, tutorZoneManualOverride]);
 
   // Stage 2: Qualifications & Preferences
   const [highestEducation, setHighestEducation] = useState<NigerianHighestEducation>('B.Sc.');
@@ -655,6 +681,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
           : resolvedHighestEd;
       const cleanInstitution = institution.trim();
       const cleanCourseOfStudy = courseOfStudy.trim();
+      const selectedZone = getBeninZoneById(tutorZoneId);
 
       registerNewUser('tutor', {
         firebaseUid: resolvedUid,
@@ -666,8 +693,15 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
         email: resolvedEmail,
         phone: phone.trim(),
         gender: tutorGender,
-        city: tutorCity.trim() || 'Lagos',
+        city: tutorCity.trim() || 'Benin City',
         state: tutorState,
+        address: tutorAddress.trim(),
+        landmark: tutorLandmark.trim(),
+        zoneId: tutorZoneId,
+        zoneName: selectedZone?.name || 'Egbaen Market / Upper Siluko Core',
+        corridor: selectedZone?.corridor || 'Egbaen / Upper Siluko Corridor',
+        lat: selectedZone?.lat || 6.4100,
+        lng: selectedZone?.lng || 5.5600,
         highestEducation: resolvedHighestEd,
         qualification: resolvedQualification,
         institution: cleanInstitution,
@@ -1838,7 +1872,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                       <span className="text-[10px] font-semibold text-[#84E000]">
                         {classLevel === 'University Aspirant'
                           ? '2GB Data or ₦500 First-Reg Bonus'
-                          : '20% Off Student Tiers (Until Jan 3, 2027)'}
+                          : 'Partner Attribution & Support'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2434,7 +2468,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                             required
                             value={tutorCity}
                             onChange={(e) => setTutorCity(e.target.value)}
-                            placeholder="e.g. Ikeja / Maryland"
+                            placeholder="e.g. Benin City / GRA"
                             className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
                           />
                         </div>
@@ -2448,19 +2482,116 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                             onChange={(e) => setTutorState(e.target.value)}
                             className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
                           >
+                            <option value="Edo">Edo (Benin City Core)</option>
                             <option value="Lagos">Lagos</option>
                             <option value="Abuja (FCT)">Abuja (FCT)</option>
                             <option value="Rivers">Rivers (Port Harcourt)</option>
                             <option value="Oyo">Oyo (Ibadan)</option>
+                            <option value="Delta">Delta</option>
                             <option value="Ogun">Ogun</option>
                             <option value="Enugu">Enugu</option>
                             <option value="Kaduna">Kaduna</option>
-                            <option value="Edo">Edo (Benin)</option>
                             <option value="Kano">Kano</option>
-                            <option value="Delta">Delta</option>
                             <option value="Anambra">Anambra</option>
                           </select>
                         </div>
+                      </div>
+
+                      {/* Residential Street Address & Landmark */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs font-semibold text-slate-300 block mb-1">
+                            Street Address (House &amp; Street Name) <span className="text-sky-400 font-bold">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={tutorAddress}
+                            onChange={(e) => setTutorAddress(e.target.value)}
+                            placeholder="e.g. 14 Boundary Road, GRA"
+                            className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-semibold text-slate-300 block mb-1">
+                            Closest Landmark / Bus Stop <span className="text-sky-400 font-bold">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={tutorLandmark}
+                            onChange={(e) => setTutorLandmark(e.target.value)}
+                            placeholder="e.g. Opposite High Court Gate"
+                            className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Benin City Micro-Zone & Corridor Selector */}
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Home Micro-Zone &amp; Corridor <span className="text-sky-400 font-bold">*</span>
+                          </label>
+                          <span className="text-[11px] text-sky-400 font-medium">Used for Nearby Student Matching</span>
+                        </div>
+                        <select
+                          value={tutorZoneId}
+                          onChange={(e) => {
+                            setTutorZoneId(e.target.value);
+                            setTutorZoneManualOverride(true);
+                          }}
+                          className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
+                        >
+                          {BENIN_ZONES_CONFIG.corridor_groups.map(corridor => {
+                            const zonesInCorridor = getAllBeninZones().filter(z => z.corridor === corridor);
+                            return (
+                              <optgroup key={corridor} label={corridor}>
+                                {zonesInCorridor.map(z => (
+                                  <option key={z.id} value={z.id}>
+                                    {z.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            );
+                          })}
+                        </select>
+                        {autoMatchedZoneInfo && !tutorZoneManualOverride && (
+                          <div className="mt-1.5 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-[11px] text-emerald-300">
+                            <span className="flex items-center gap-1.5 font-medium">
+                              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              Auto-matched from address/landmark: <strong>{autoMatchedZoneInfo.zoneName}</strong> ({autoMatchedZoneInfo.corridor})
+                            </span>
+                            <span className="text-[10px] text-emerald-400 font-mono">Auto-assigned</span>
+                          </div>
+                        )}
+                        {tutorZoneManualOverride && (
+                          <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                            <span>Manual corridor override active</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTutorZoneManualOverride(false);
+                                const match = matchBeninZoneByLandmark({
+                                  address: tutorAddress,
+                                  landmark: tutorLandmark,
+                                  city: tutorCity
+                                });
+                                if (match) {
+                                  setTutorZoneId(match.zoneId);
+                                  setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
+                                }
+                              }}
+                              className="text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer"
+                            >
+                              Auto-match from landmark
+                            </button>
+                          </div>
+                        )}
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          Matches you with parents and students living around your corridor for walk-in and neighborhood study pods.
+                        </p>
                       </div>
 
                       <div className="flex justify-end pt-2">

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, Lock, ArrowLeft, CheckCircle2, AlertCircle, X, RefreshCw, Loader2 } from 'lucide-react';
+import { Mail, Lock, ArrowLeft, CheckCircle2, AlertCircle, X, RefreshCw, Loader2, Phone, KeyRound } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
@@ -24,11 +24,20 @@ export const SignInPage: React.FC<SignInPageProps> = ({
     authenticateUser,
     requestLoginOtp,
     verifyLoginOtp,
+    signInWithPhonePin,
+    requestPhonePinReset,
+    completePhonePinReset,
     authLoading
   } = useApp();
-  const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
+  const [loginMode, setLoginMode] = useState<'password' | 'otp' | 'phone_pin'>('password');
   const [emailOrUsername, setEmailOrUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [pinPhone, setPinPhone] = useState('');
+  const [pinDigits, setPinDigits] = useState('');
+  const [pinResetMode, setPinResetMode] = useState<'none' | 'request' | 'verify'>('none');
+  const [pinResetCode, setPinResetCode] = useState('');
+  const [pinResetNewPin, setPinResetNewPin] = useState('');
+  const [pinResetInfoMsg, setPinResetInfoMsg] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('idle');
   const [authenticatedName, setAuthenticatedName] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -190,6 +199,58 @@ export const SignInPage: React.FC<SignInPageProps> = ({
     }
   };
 
+  const handlePhonePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    primeLoginAudio();
+    setErrorMsg(null);
+    setPinResetInfoMsg(null);
+
+    if (pinResetMode === 'request') {
+      setAuthStatus('loading');
+      const res = await requestPhonePinReset(pinPhone);
+      if (res.success) {
+        setAuthStatus('idle');
+        setPinResetMode('verify');
+        setPinResetInfoMsg(`6-digit recovery code sent to ${res.maskedEmail || 'your recovery email'}.`);
+      } else {
+        setAuthStatus('error');
+        setErrorMsg(res.error || 'Could not send recovery code.');
+      }
+      return;
+    }
+
+    if (pinResetMode === 'verify') {
+      setAuthStatus('loading');
+      const res = await completePhonePinReset({
+        phone: pinPhone,
+        code: pinResetCode,
+        newPin: pinResetNewPin
+      });
+      if (res.success) {
+        setAuthStatus('idle');
+        setPinDigits(pinResetNewPin);
+        setPinResetCode('');
+        setPinResetNewPin('');
+        setPinResetMode('none');
+        setPinResetInfoMsg('PIN updated! Tap Sign In with Phone & PIN below.');
+      } else {
+        setAuthStatus('error');
+        setErrorMsg(res.error || 'Could not reset PIN.');
+      }
+      return;
+    }
+
+    setAuthStatus('loading');
+    const result = await signInWithPhonePin(pinPhone, pinDigits);
+    if (result.success) {
+      setAuthStatus('success');
+    } else {
+      setAuthStatus('error');
+      setErrorMsg(result.error || 'Phone number or 4-digit PIN not recognized.');
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     if (isSubmitting) return;
     primeLoginAudio();
@@ -276,7 +337,7 @@ export const SignInPage: React.FC<SignInPageProps> = ({
           <div
             role="tablist"
             aria-label="Sign-in method"
-            className="w-full grid grid-cols-2 p-1 rounded-full bg-[#0C172B] border border-[#1E304F] mb-5"
+            className="w-full grid grid-cols-3 p-1 rounded-full bg-[#0C172B] border border-[#1E304F] mb-5"
           >
             <button
               type="button"
@@ -289,7 +350,7 @@ export const SignInPage: React.FC<SignInPageProps> = ({
                 setOtpInfoMsg(null);
                 setAuthStatus('idle');
               }}
-              className={`min-h-[44px] rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              className={`min-h-[44px] rounded-full text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                 loginMode === 'password'
                   ? 'bg-[#84E000] text-[#070D18] shadow-sm'
                   : 'text-slate-300 hover:text-white'
@@ -300,16 +361,35 @@ export const SignInPage: React.FC<SignInPageProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={loginMode === 'phone_pin'}
+              disabled={isSubmitting}
+              onClick={() => {
+                setLoginMode('phone_pin');
+                setErrorMsg(null);
+                setOtpInfoMsg(null);
+                setAuthStatus('idle');
+              }}
+              className={`min-h-[44px] rounded-full text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                loginMode === 'phone_pin'
+                  ? 'bg-[#FF5B00] text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Phone &amp; PIN
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={loginMode === 'otp'}
               disabled={isSubmitting}
               onClick={() => handleSwitchToOtpMode()}
-              className={`min-h-[44px] rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              className={`min-h-[44px] rounded-full text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                 loginMode === 'otp'
                   ? 'bg-[#84E000] text-[#070D18] shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Email Code (OTP)
+              Email Code
             </button>
           </div>
         </div>
@@ -421,6 +501,150 @@ export const SignInPage: React.FC<SignInPageProps> = ({
                 <span>Log In</span>
               )}
             </button>
+          </form>
+        ) : loginMode === 'phone_pin' ? (
+          <form onSubmit={handlePhonePinSubmit} className="w-full flex flex-col gap-5">
+            {errorMsg && (
+              <div role="alert" className="p-3.5 rounded-2xl bg-rose-950/85 border border-rose-700 text-rose-200 text-xs text-center font-medium flex items-center justify-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {pinResetInfoMsg && (
+              <div className="p-3 rounded-2xl bg-emerald-950/80 border border-emerald-600/70 text-emerald-200 text-xs text-center font-medium flex items-center justify-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#84E000] shrink-0" />
+                <span>{pinResetInfoMsg}</span>
+              </div>
+            )}
+
+            <div className="relative w-full">
+              <div className="absolute inset-y-0 left-5 flex items-center pointer-events-none text-[#84E000]">
+                <Phone className="w-5 h-5 stroke-[2.2]" />
+              </div>
+              <input
+                id="sc-pin-phone"
+                name="tel"
+                type="tel"
+                inputMode="tel"
+                disabled={isSubmitting}
+                value={pinPhone}
+                onChange={(e) => {
+                  setPinPhone(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="Phone / WhatsApp (e.g. 08031234567)"
+                className="w-full min-h-[52px] bg-[#0C172B] text-white text-sm font-medium rounded-full py-4 pl-14 pr-5 border-2 border-[#84E000] shadow-[0_0_18px_rgba(132,224,0,0.22)] focus:outline-none focus:ring-2 focus:ring-[#84E000] placeholder-[#728198] disabled:opacity-60 transition-all font-mono"
+              />
+            </div>
+
+            {pinResetMode === 'none' ? (
+              <>
+                <div className="relative w-full">
+                  <div className="absolute inset-y-0 left-5 flex items-center pointer-events-none text-[#FF5B00]">
+                    <KeyRound className="w-5 h-5 stroke-[2.2]" />
+                  </div>
+                  <input
+                    id="sc-pin-code"
+                    name="pin"
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    disabled={isSubmitting}
+                    value={pinDigits}
+                    onChange={(e) => {
+                      setPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="4-Digit Security PIN"
+                    className="w-full min-h-[52px] bg-[#0C172B] text-white text-sm font-mono font-bold tracking-[0.3em] rounded-full py-4 pl-14 pr-5 border-2 border-[#FF5B00] shadow-[0_0_18px_rgba(255,91,0,0.22)] focus:outline-none focus:ring-2 focus:ring-[#FF5B00] placeholder-[#728198] placeholder:tracking-normal placeholder:font-sans disabled:opacity-60 transition-all"
+                  />
+                </div>
+
+                <div className="flex justify-end -mt-2 px-2">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      setPinResetMode('request');
+                      setErrorMsg(null);
+                      setPinResetInfoMsg(null);
+                    }}
+                    className="text-xs font-semibold text-[#FF5B00] hover:underline cursor-pointer"
+                  >
+                    Forgot 4-digit PIN?
+                  </button>
+                </div>
+              </>
+            ) : pinResetMode === 'verify' ? (
+              <>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  disabled={isSubmitting}
+                  value={pinResetCode}
+                  onChange={(e) => setPinResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-Digit Email Recovery Code"
+                  className="w-full min-h-[52px] bg-[#0C172B] text-white text-center text-base font-mono font-bold tracking-[0.3em] rounded-full py-3.5 px-5 border-2 border-[#84E000] focus:outline-none placeholder-[#728198] placeholder:tracking-normal placeholder:font-sans"
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  disabled={isSubmitting}
+                  value={pinResetNewPin}
+                  onChange={(e) => setPinResetNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="Choose New 4-Digit PIN"
+                  className="w-full min-h-[52px] bg-[#0C172B] text-white text-center text-base font-mono font-bold tracking-[0.3em] rounded-full py-3.5 px-5 border-2 border-[#FF5B00] focus:outline-none placeholder-[#728198] placeholder:tracking-normal placeholder:font-sans"
+                />
+              </>
+            ) : (
+              <p className="text-xs text-slate-300 text-center px-2">
+                Enter your phone number above to email a 6-digit reset code to your saved recovery email.
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full min-h-[54px] py-4 px-6 rounded-full bg-[#FF5B00] hover:bg-[#FF6E1A] active:scale-[0.98] disabled:opacity-75 disabled:cursor-not-allowed text-white font-black text-base tracking-wider uppercase shadow-lg shadow-[#FF5B00]/30 transition-all cursor-pointer flex items-center justify-center gap-2 mt-1"
+            >
+              {authStatus === 'loading' ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin stroke-[2.6]" />
+                  <span>
+                    {pinResetMode === 'request'
+                      ? 'Sending Code...'
+                      : pinResetMode === 'verify'
+                      ? 'Resetting PIN...'
+                      : 'Signing In...'}
+                  </span>
+                </>
+              ) : (
+                <span>
+                  {pinResetMode === 'request'
+                    ? 'Send 6-Digit Email Code'
+                    : pinResetMode === 'verify'
+                    ? 'Verify & Set New PIN'
+                    : 'Sign In with Phone & PIN'}
+                </span>
+              )}
+            </button>
+
+            {pinResetMode !== 'none' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPinResetMode('none');
+                  setErrorMsg(null);
+                  setPinResetInfoMsg(null);
+                }}
+                className="text-xs font-semibold text-slate-300 hover:text-white text-center cursor-pointer"
+              >
+                Back to Phone &amp; PIN Sign In
+              </button>
+            )}
           </form>
         ) : (
           <form

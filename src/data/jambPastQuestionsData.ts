@@ -575,32 +575,36 @@ export function getJambQuestionsForSubjectAndYear(
     return exactYearMatches.slice(0, targetCount).map((q, idx) => ({ ...q, id: idx + 1 }));
   }
 
-  // 3. Calibrated assembly: combine exact year matches with rotated subject archive
-  const poolToDraw = subjectPool.length > 0 ? subjectPool : JAMB_UTME_PAST_QUESTIONS_ARCHIVE;
+  // 3. Assemble distinct, unique questions without duplicate stems
+  const fallbackPool = subjectPool.length > 0 ? subjectPool : JAMB_UTME_PAST_QUESTIONS_ARCHIVE;
+  const seenStems = new Set<string>();
   const questions: CBTQuestion[] = [];
 
-  // Seed variation deterministically using targetYear so repeated tests for 2022 always give consistent papers
-  const seed = numericYear || 2024;
-  let cursor = seed % poolToDraw.length;
+  const addUnique = (q: MultiYearPastQuestion) => {
+    const stem = (q.question || '').trim().toLowerCase();
+    if (stem && !seenStems.has(stem)) {
+      seenStems.add(stem);
+      questions.push({
+        id: questions.length + 1,
+        question: q.question,
+        options: [...q.options],
+        correctOptionIndex: q.correctOptionIndex,
+        explanation: q.explanation || 'Official Chief Examiner verified solution.',
+        topicRef: `${q.topicRef || 'JAMB Syllabus Core'} (JAMB ${q.year || numericYear})`,
+        passage: q.passage
+      });
+    }
+  };
 
   // Add exact year matches first
-  exactYearMatches.forEach(q => {
-    questions.push({ ...q });
-  });
+  exactYearMatches.forEach(addUnique);
 
-  // Fill up to targetCount
-  while (questions.length < targetCount && poolToDraw.length > 0) {
-    const candidate = poolToDraw[cursor % poolToDraw.length];
-    // Create distinct question variation mapped to this specific exam year
-    questions.push({
-      id: questions.length + 1,
-      question: candidate.question,
-      options: [...candidate.options],
-      correctOptionIndex: candidate.correctOptionIndex,
-      explanation: candidate.explanation,
-      topicRef: `${candidate.topicRef || 'Syllabus Core'} (JAMB ${numericYear})`
-    });
-    cursor++;
+  // Add remaining questions for this subject across other years
+  subjectPool.forEach(addUnique);
+
+  // If still below targetCount, add from general archive without duplicates
+  if (questions.length < targetCount) {
+    fallbackPool.forEach(addUnique);
   }
 
   return questions.map((q, i) => ({ ...q, id: i + 1 }));

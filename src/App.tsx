@@ -10,15 +10,18 @@ import { AIUniformVerificationModal } from './components/student/AIUniformVerifi
 import { GamesHub } from './components/student/GamesHub';
 import { TutorDiscovery } from './components/student/TutorDiscovery';
 import { ParentPortal } from './components/parent/ParentPortal';
+import { ParentGuestPreview } from './components/parent/ParentGuestPreview';
+import { PrimaryNurseryWorkspace } from './components/parent/PrimaryNurseryWorkspace';
 import { TutorPortal } from './components/tutor/TutorPortal';
 import { CompetitionsHub } from './components/student/CompetitionsHub';
 import { SchoolAdminPortal } from './components/admin/SchoolAdminPortal';
 import { SuperAdminPortal } from './components/admin/SuperAdminPortal';
 import { ScienceFormulasHub } from './components/student/ScienceFormulasHub';
-import { LandingPage } from './components/landing/LandingPage';
+import { AnimatedEntryHub } from './components/landing/AnimatedEntryHub';
 import { KnowMorePage } from './components/landing/KnowMorePage';
 import { SignInPage } from './components/auth/SignInPage';
 import { SignUpPage } from './components/auth/SignUpPage';
+import { SaveProgressModal } from './components/auth/SaveProgressModal';
 import { ApkGoogleAuthBridge } from './components/auth/ApkGoogleAuthBridge';
 import { AiStudyCoach } from './components/student/AiStudyCoach';
 import { StudentCommunityForum } from './components/student/StudentCommunityForum';
@@ -27,6 +30,7 @@ import { VirtualClassroomModal } from './components/classroom/VirtualClassroomMo
 import { PrepareForExamHub } from './components/student/exam-prep/PrepareForExamHub';
 import { AspirantCBTSimulator } from './components/student/aspirant/AspirantCBTSimulator';
 import { AspirantPastQuestionsHub } from './components/student/aspirant/AspirantPastQuestionsHub';
+import { BecePastQuestionsHub } from './components/student/bece/BecePastQuestionsHub';
 import { UniversityAdmissionGuide } from './components/student/aspirant/UniversityAdmissionGuide';
 import { NationalMockTournaments } from './components/student/aspirant/NationalMockTournaments';
 import { EducatorQuestionImporter } from './components/admin/EducatorQuestionImporter';
@@ -35,7 +39,7 @@ import { PopupAnnouncementModal } from './components/student/PopupAnnouncementMo
 import { StudentSubscriptionModal } from './components/student/StudentSubscriptionModal';
 import { XPAwardNotification } from './components/student/XPAwardNotification';
 import { SplashScreen } from './components/common/SplashScreen';
-import { ShieldAlert, LogOut, X, Clock, Trash2, AlertTriangle } from 'lucide-react';
+import { ShieldAlert, LogOut, X, Clock, Trash2, AlertTriangle, Lock, Sparkles, LayoutGrid } from 'lucide-react';
 import { AppUpdateGate, OTAModulePausedCard, PausedFeatureModal } from './components/common/AppUpdateGate';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { LegalAgreementModal } from './components/common/LegalAgreementModal';
@@ -84,7 +88,15 @@ const AppContent: React.FC = () => {
     isNotificationDrawerOpen,
     setIsNotificationDrawerOpen,
     pausedFeatureNotice,
-    closePausedFeatureNotice
+    closePausedFeatureNotice,
+    student,
+    guestTrial,
+    isGuestSession,
+    trialStatus,
+    enterGuestStudentTrial,
+    enterGuestParentBrowse,
+    enterGuestPrimaryNurseryWorkspace,
+    openSaveProgressModal
   } = useApp();
 
   // Global LIFO Back Handlers for App-level Modals & Drawers
@@ -147,6 +159,9 @@ const AppContent: React.FC = () => {
               setCurrentRole(currentUserProfile.role);
             }
             setCurrentScreen('app');
+          } else if (isGuestSession && guestTrial?.isClassLocked && guestTrial.role === 'student') {
+            setCurrentRole('student');
+            setCurrentScreen('app');
           } else {
             setCurrentScreen('landing');
           }
@@ -155,53 +170,30 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // Screen 1: The New Concept Landing Page (Public Discovery)
+  // Screen 1: Animated Sound-Reactive Electric Orange & Lime Green Entry Hub
   if (currentScreen === 'landing') {
     return (
       <>
         <AppUpdateGate />
-        <LandingPage
-        onOpenKnowMore={() => setCurrentScreen('know_more')}
-        onGetStarted={() => {
-          setTargetSignUpRole(null);
-          setCurrentScreen('signup');
-        }}
-        onSignIn={() => setCurrentScreen('signin')}
-        onDiscoverTutors={() => {
-          if (!isAuthenticated) {
-            setTargetSignUpRole('student');
+        <AnimatedEntryHub
+          guestTrial={guestTrial}
+          onSelectStudentClass={(classLevel, band) => {
+            enterGuestStudentTrial(classLevel, band);
+          }}
+          onSelectPrimaryNursery={() => {
+            enterGuestPrimaryNurseryWorkspace();
+          }}
+          onSelectParentGuest={() => {
+            enterGuestParentBrowse();
+          }}
+          onSelectRoleOnboarding={(role) => {
+            setTargetSignUpRole(role);
             setCurrentScreen('signup');
-          } else {
-            if (currentUserProfile?.role === 'student') {
-              setCurrentRole('student');
-              setActiveStudentTab('tutors');
-            } else if (currentUserProfile) {
-              setCurrentRole(currentUserProfile.role);
-            }
-            setCurrentScreen('app');
-          }
-        }}
-        onSelectFeature={(feat) => {
-          if (!isAuthenticated) {
-            if (feat === 'tutors') {
-              setTargetSignUpRole('tutor');
-            } else {
-              setTargetSignUpRole('student');
-            }
-            setCurrentScreen('signup');
-          } else {
-            if (currentUserProfile) {
-              setCurrentRole(currentUserProfile.role);
-              if (currentUserProfile.role === 'student') {
-                if (feat === 'games') setActiveStudentTab('games');
-                else if (feat === 'cbt') setActiveStudentTab('cbt');
-                else if (feat === 'tutors') setActiveStudentTab('tutors');
-              }
-            }
-            setCurrentScreen('app');
-          }
-        }}
-      />
+          }}
+          onOpenSignIn={() => setCurrentScreen('signin')}
+          onOpenSaveProgress={() => openSaveProgressModal()}
+          onOpenKnowMore={() => setCurrentScreen('know_more')}
+        />
       </>
     );
   }
@@ -251,8 +243,8 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // Protected View Guard: If unregistered user reaches 'app' screen, route to sign up
-  if (currentScreen === 'app' && !isAuthenticated) {
+  // Protected View Guard: If unregistered non-guest user reaches 'app' screen, route to sign up
+  if (currentScreen === 'app' && !isAuthenticated && !isGuestSession) {
     return (
       <SignUpPage
         initialRole={targetSignUpRole || currentRole || 'student'}
@@ -449,7 +441,12 @@ const AppContent: React.FC = () => {
       <AndroidDeviceFrame>
         {/* Role Router */}
         {currentRole === 'student' && (
-          <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden relative">
+          ['Nursery 1', 'Nursery 2', 'KG 1', 'KG 2', 'Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6'].includes(
+            String(student.classLevel || '')
+          ) ? (
+            <PrimaryNurseryWorkspace />
+          ) : (
+            <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden relative">
             {/* Note Reader View */}
             {activeReadingNote ? (
               isFeatureEnabled('lessonNotes') ? (
@@ -478,6 +475,49 @@ const AppContent: React.FC = () => {
                 {/* Over-The-Air TV Broadcast-Style Scrolling News Ticker */}
                 <BroadcastNewsTicker />
 
+                {/* Frictionless 7-Day Guest / Starter Trial Bar */}
+                {(isGuestSession || (trialStatus.isTrialActive && !student.isSubscribed)) && (
+                  <div className="shrink-0 bg-[#0B162C] border-b border-[#84E000]/30 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs z-20">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span className="inline-flex items-center gap-1 font-black text-[#84E000]">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>
+                          7-Day Trial · {trialStatus.daysRemaining || 1}{' '}
+                          {trialStatus.daysRemaining === 1 ? 'day' : 'days'} left
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-slate-300 font-semibold">
+                        <Lock className="w-3 h-3 text-[#FF5B00]" />
+                        <span>{student.classLevel}</span>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {isGuestSession && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openSaveProgressModal(
+                              `Save your ${student.classLevel} progress (${student.xp} XP) with just your Phone/WhatsApp and a 4-digit PIN.`,
+                              'student'
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-[#84E000] hover:bg-[#96F716] text-slate-950 font-black text-[11px] transition-all active:scale-95 cursor-pointer"
+                        >
+                          Save My Progress
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setCurrentScreen('landing')}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <LayoutGrid className="w-3 h-3 text-[#FF5B00]" />
+                        <span>Hub</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex-1 min-h-0 w-full overflow-hidden flex flex-col">
                   {activeStudentTab === 'dashboard' && <StudentDashboard />}
                   {activeStudentTab === 'aspirant-cbt' && (
@@ -501,6 +541,9 @@ const AppContent: React.FC = () => {
                         onBackToDashboard={() => setActiveStudentTab('dashboard')}
                       />
                     )
+                  )}
+                  {activeStudentTab === 'bece-past-questions' && (
+                    <BecePastQuestionsHub />
                   )}
                   {activeStudentTab === 'admission-guide' && (
                     isFeatureEnabled('aspirantHub') ? (
@@ -669,6 +712,7 @@ const AppContent: React.FC = () => {
             {/* Live Academic XP Award & Explorer Multiplier Toast */}
             <XPAwardNotification />
           </div>
+          )
         )}
 
         {currentRole === 'growth_partner' && (
@@ -685,7 +729,13 @@ const AppContent: React.FC = () => {
         )}
 
         {currentRole === 'parent' && (
-          isFeatureEnabled('parentPortal') ? (
+          !isAuthenticated && isGuestSession ? (
+            guestTrial?.parentWorkspaceMode === 'primary_nursery' ? (
+              <PrimaryNurseryWorkspace />
+            ) : (
+              <ParentGuestPreview />
+            )
+          ) : isFeatureEnabled('parentPortal') ? (
             <ParentPortal />
           ) : (
             <OTAModulePausedCard
@@ -822,7 +872,28 @@ const BackNavigationOverlays: React.FC = () => {
           Press back again to exit
         </div>
       )}
+
+      {/* Global Save Progress / Claim Trial (Phone + 4-Digit PIN) Modal */}
+      <GlobalSaveProgressOverlay />
     </>
+  );
+};
+
+const GlobalSaveProgressOverlay: React.FC = () => {
+  const {
+    isSaveProgressModalOpen,
+    closeSaveProgressModal,
+    saveProgressReason,
+    saveProgressRoleOverride
+  } = useApp();
+
+  return (
+    <SaveProgressModal
+      isOpen={isSaveProgressModalOpen}
+      onClose={closeSaveProgressModal}
+      reason={saveProgressReason}
+      roleOverride={saveProgressRoleOverride}
+    />
   );
 };
 

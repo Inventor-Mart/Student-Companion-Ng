@@ -100,6 +100,16 @@ export interface VerifiedLessonReadLog {
   completedAt: string;
 }
 
+export interface ExamPassRecord {
+  isUnlocked: boolean;
+  unlockedAt: string;
+  expiresAt: string;
+  paymentMethod: 'escrow_wallet' | 'direct_paystack';
+  paymentReference?: string;
+  amountNaira: number;
+  passType: 'bece_termly' | 'senior_exam_monthly';
+}
+
 export interface StudentProfile {
   id: string;
   name: string;
@@ -125,6 +135,8 @@ export interface StudentProfile {
   lastSubscribedAt?: string;
   lastPaymentReference?: string;
   addOns?: StudentAddOnEntitlements;
+  becePass?: ExamPassRecord;
+  seniorExamPass?: ExamPassRecord;
   studentLinkCode?: string;
   dailyExploration?: DailyExplorationState;
   referredByCode?: string;
@@ -133,6 +145,26 @@ export interface StudentProfile {
   referralAttributedAt?: string;
   aspirantRewardStatus?: 'not_eligible' | 'eligible' | 'claimed_cash_500' | 'claimed_data_2gb';
   aspirantFirstPaidAt?: string;
+  trialStartedAt?: string;
+  trialExpiresAt?: string;
+  isGuestTrial?: boolean;
+  lockedClassLevel?: NigerianClassLevel;
+  phone?: string;
+}
+
+export type StudentBand = 'primary_nursery' | 'secondary' | 'aspirant';
+
+export interface GuestTrialSession {
+  guestId: string;
+  role: 'student' | 'parent';
+  parentWorkspaceMode?: 'discovery' | 'primary_nursery';
+  studentBand?: StudentBand;
+  lockedClassLevel?: NigerianClassLevel;
+  isClassLocked: boolean;
+  trialStartedAt: string;
+  trialExpiresAt: string;
+  isClaimed: boolean;
+  claimedUserId?: string;
 }
 
 export interface CurriculumTopic {
@@ -189,6 +221,7 @@ export interface CBTQuestion {
   correctOptionIndex: number;
   explanation: string;
   topicRef?: string;
+  passage?: string;
 }
 
 export interface CBTExam {
@@ -391,6 +424,10 @@ export interface Tutor {
   gender?: 'Male' | 'Female' | 'Other';
   zoneId?: string;
   zoneTier?: ZoneTier;
+  zoneName?: string;
+  corridor?: string;
+  address?: string;
+  landmark?: string;
   supportsKGPrimary?: boolean;
   supportsStudyPods?: boolean;
   availableForDispatch?: boolean;
@@ -555,6 +592,13 @@ export interface RegisteredTutorData {
   tagline?: string;
   city?: string;
   state?: string;
+  address?: string;
+  landmark?: string;
+  zoneId?: string;
+  zoneName?: string;
+  corridor?: string;
+  lat?: number;
+  lng?: number;
   nin?: string;
   idDocumentUrl?: string;
   cvResumeUrl?: string;
@@ -625,6 +669,8 @@ export interface RegisteredUserProfile {
   role: UserRole;
   fullName: string;
   email: string;
+  phone?: string;
+  recoveryEmail?: string;
   avatarUrl?: string;
   emailVerified: boolean;
   verifiedAt?: string;

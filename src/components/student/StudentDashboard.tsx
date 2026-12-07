@@ -676,6 +676,61 @@ export const StudentDashboard: React.FC = () => {
           </div>
         </motion.div>
 
+        {/* JSS SPECIAL TILE: BECE 10-YEAR PAST QUESTIONS ARCHIVE */}
+        {(student.classLevel?.startsWith('JSS')) && (
+          <motion.div
+            variants={tileVariants}
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.985 }}
+            onClick={() => {
+              playSound.tileTap();
+              setActiveStudentTab('bece-past-questions');
+            }}
+            className="relative overflow-hidden rounded-3xl p-5 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 shadow-[0_12px_28px_rgba(217,119,6,0.35)] border-2 border-amber-300/40 cursor-pointer select-none group"
+          >
+            <div className="absolute -top-12 -right-12 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+
+            <div className="flex items-start justify-between relative z-10">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-black uppercase tracking-wider text-amber-200">
+                    Official Junior Secondary Archive · 10 Years
+                  </span>
+                  <span className="text-[10px] font-black bg-white/20 text-white px-2 py-0.5 rounded-full uppercase">
+                    2015–2024
+                  </span>
+                </div>
+                <h2 className="text-2xl font-black text-white tracking-tight mt-0.5">
+                  BECE Past Questions
+                </h2>
+                <p className="text-xs font-medium text-amber-100 mt-1 max-w-[280px]">
+                  National NECO & State Junior WAEC across 8 core subjects with Chief Examiner step-by-step solutions
+                </p>
+                <div className="flex items-center gap-2 mt-2">
+                  <span className="text-[10px] font-black bg-slate-950/40 text-amber-200 px-2 py-0.5 rounded-md border border-amber-300/20">
+                    Study & Timed Drill Modes
+                  </span>
+                  <span className="text-[10px] font-bold text-white/90">
+                    8 Subjects · 10 Exam Years
+                  </span>
+                </div>
+              </div>
+
+              <div className="w-14 h-14 rounded-2xl bg-white/20 border-2 border-white/40 flex items-center justify-center text-white shrink-0 shadow-lg group-hover:scale-105 transition-transform">
+                <Award className="w-7 h-7 text-amber-200" />
+              </div>
+            </div>
+
+            <div className="mt-3.5 pt-2.5 border-t border-white/20 flex items-center justify-between text-xs font-bold text-amber-100">
+              <span>Mathematics, English, Basic Science & Tech + More</span>
+              <span className="flex items-center gap-1 text-white font-black">
+                <span>Launch BECE Archive</span>
+                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+              </span>
+            </div>
+          </motion.div>
+        )}
+
         {/* 2-COLUMN ASYMMETRIC GRID: Quizzes & Coach */}
         <div className="grid grid-cols-2 gap-3.5">
           {/* TILE 2: INTERACTIVE QUIZZES (Multi-Ring Donut Visual) */}
@@ -1237,6 +1292,41 @@ export const StudentDashboard: React.FC = () => {
             </div>
           </motion.div>
         </div>
+
+        {/* BECE PAST QUESTIONS EXPANSION TILE (For Senior Secondary students reviewing foundational junior papers) */}
+        {!student.classLevel?.startsWith('JSS') && (
+          <motion.div
+            variants={tileVariants}
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.985 }}
+            onClick={() => {
+              playSound.tileTap();
+              setActiveStudentTab('bece-past-questions');
+            }}
+            className="rounded-3xl p-4 bg-gradient-to-r from-amber-950/70 via-slate-900 to-amber-950/50 border-2 border-amber-500/40 hover:border-amber-400 shadow-xl cursor-pointer select-none group flex items-center justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                <Award className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-black text-white tracking-tight">
+                    BECE Junior WAEC Archive (2015–2024)
+                  </h3>
+                  <span className="text-[10px] font-black bg-amber-500 text-slate-950 px-2 py-0.5 rounded-full uppercase">
+                    10 Years
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Review foundational Junior Secondary past papers with worked Chief Examiner solutions
+                </p>
+              </div>
+            </div>
+
+            <ArrowRight className="w-5 h-5 text-amber-400 group-hover:translate-x-1 transition-transform shrink-0" />
+          </motion.div>
+        )}
 
         {/* TILE 11: NATIONAL COMPETITIONS ARENA (Full-Width Card) */}
         <motion.div

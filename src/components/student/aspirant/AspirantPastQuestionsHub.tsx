@@ -19,8 +19,10 @@ import {
   Loader2,
   Eye,
   Filter,
+  Users,
 } from 'lucide-react';
 import { AspirantSubscriptionModal } from './AspirantSubscriptionModal';
+import { SeniorExamPassUnlockModal } from './SeniorExamPassUnlockModal';
 import {
   streamQuestionsBySubjectAndYear,
   type CloudPastQuestion,
@@ -58,12 +60,16 @@ export const AspirantPastQuestionsHub: React.FC = () => {
     isSuperAdmin,
     saveExamResult,
     student,
+    isSeniorExamUnlocked,
   } = useApp();
 
+  const isAspirantClass = student.classLevel === 'University Aspirant';
   const isPaidAspirant =
     isSuperAdmin || aspirantGoal.tier === 'basic' || aspirantGoal.tier === 'elite';
+  const hasAccess = isSuperAdmin || isSeniorExamUnlocked || (isAspirantClass && isPaidAspirant);
 
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [showSeniorPassModal, setShowSeniorPassModal] = useState(false);
   const [selectedBoard, setSelectedBoard] = useState<'JAMB' | 'WAEC' | 'NECO'>('JAMB');
   const [selectedSubject, setSelectedSubject] = useState<string>('Use of English');
   const [selectedYear, setSelectedYear] = useState<number>(2024);
@@ -81,8 +87,12 @@ export const AspirantPastQuestionsHub: React.FC = () => {
   const [sessionStartMs, setSessionStartMs] = useState<number>(Date.now());
 
   const handleOpenPastPaper = async () => {
-    if (!isPaidAspirant) {
-      setShowUpgradeModal(true);
+    if (!hasAccess) {
+      if (isAspirantClass) {
+        setShowUpgradeModal(true);
+      } else {
+        setShowSeniorPassModal(true);
+      }
       return;
     }
 
@@ -150,9 +160,9 @@ export const AspirantPastQuestionsHub: React.FC = () => {
   };
 
   // ---------------------------------------------------------------------------
-  // LOCKED VIEW FOR FREE ASPIRANTS (100% Locked Until Paid)
+  // LOCKED VIEW FOR STUDENTS WITHOUT ACTIVE PASS (100% Locked Until Paid)
   // ---------------------------------------------------------------------------
-  if (!isPaidAspirant) {
+  if (!hasAccess) {
     return (
       <div className="h-full overflow-y-auto bg-[#080F1E] text-white pb-24">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-10 space-y-6">
@@ -163,7 +173,7 @@ export const AspirantPastQuestionsHub: React.FC = () => {
               className="inline-flex items-center gap-2 text-xs font-bold text-slate-300 hover:text-white bg-slate-900/90 border border-slate-800 px-3.5 py-2 rounded-xl cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              Aspirant Hub
+              Student Dashboard
             </button>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-black uppercase tracking-wider">
               <Lock className="w-3.5 h-3.5" /> Paid Archive
@@ -183,10 +193,19 @@ export const AspirantPastQuestionsHub: React.FC = () => {
                 Unlock Verified JAMB, WAEC &amp; NECO Past Questions
               </h1>
               <p className="text-sm text-slate-300 mt-3 leading-relaxed">
-                The 15+ Years Past Questions Archive is reserved for paid Aspirants. Subscribe to{' '}
-                <strong className="text-white">Aspirant Basic (₦5,000/month)</strong> or{' '}
-                <strong className="text-[#84CC16]">Aspirant Elite (₦10,000/month)</strong> to get full
-                year-by-year access from 2008 to 2024 with Chief Examiner step-by-step explanations.
+                {isAspirantClass ? (
+                  <>
+                    The 15+ Years Past Questions Archive is reserved for paid Aspirants. Subscribe to{' '}
+                    <strong className="text-white">Aspirant Basic (₦5,000/month)</strong> or{' '}
+                    <strong className="text-[#84CC16]">Aspirant Elite (₦10,000/month)</strong> to get full
+                    year-by-year access from 2008 to 2024 with Chief Examiner step-by-step explanations.
+                  </>
+                ) : (
+                  <>
+                    You are enrolled in <strong className="text-white">{student.classLevel}</strong>. Non-aspirant secondary students can unlock full access to the 15+ years authentic WAEC, NECO &amp; JAMB question banks and generated mock exams with a{' '}
+                    <strong className="text-amber-300">Senior Exam Monthly Pass (₦5,000/month)</strong>.
+                  </>
+                )}
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-6">
@@ -205,18 +224,28 @@ export const AspirantPastQuestionsHub: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-3 mt-7">
-                <button
-                  onClick={() => setShowUpgradeModal(true)}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#84CC16] hover:bg-[#95E022] text-slate-950 font-black text-sm shadow-lg shadow-[#84CC16]/20 cursor-pointer transition-all active:scale-98"
-                >
-                  <Crown className="w-4 h-4" />
-                  Unlock Past Questions (From ₦5,000/mo)
-                </button>
+                {isAspirantClass ? (
+                  <button
+                    onClick={() => setShowUpgradeModal(true)}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#84CC16] hover:bg-[#95E022] text-slate-950 font-black text-sm shadow-lg shadow-[#84CC16]/20 cursor-pointer transition-all active:scale-98"
+                  >
+                    <Crown className="w-4 h-4" />
+                    Unlock Past Questions (From ₦5,000/mo)
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setShowSeniorPassModal(true)}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#84CC16] hover:bg-[#95E022] text-slate-950 font-black text-sm shadow-lg shadow-[#84CC16]/20 cursor-pointer transition-all active:scale-98"
+                  >
+                    <Crown className="w-4 h-4" />
+                    Unlock Senior Exam Pass (₦5,000/mo)
+                  </button>
+                )}
                 <button
                   onClick={() => setActiveStudentTab('aspirant-cbt')}
                   className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs cursor-pointer transition-colors"
                 >
-                  Try Your 2 Free CBT Mock Exams Instead
+                  Try CBT Simulator
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
@@ -258,6 +287,27 @@ export const AspirantPastQuestionsHub: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Free-Tier Tutor Booking Callout */}
+          <div className="rounded-2xl bg-gradient-to-r from-purple-950/40 via-indigo-950/30 to-slate-900 border border-purple-500/30 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-purple-500/20 border border-purple-500/40 text-purple-300 flex items-center justify-center shrink-0 mt-0.5">
+                <Users className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">Need 1-on-1 Help with WAEC, NECO, or JAMB?</h3>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Secondary students and aspirants on the free tier can browse verified graduate tutors and book 1-on-1 problem-solving sessions. Pay-per-session escrow — no monthly app subscription required!
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveStudentTab('tutors')}
+              className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs whitespace-nowrap shrink-0 transition-colors shadow-md cursor-pointer"
+            >
+              Browse &amp; Book Tutors →
+            </button>
           </div>
         </div>
 
@@ -680,6 +730,18 @@ export const AspirantPastQuestionsHub: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <AspirantSubscriptionModal
+        isOpen={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+      />
+
+      <SeniorExamPassUnlockModal
+        isOpen={showSeniorPassModal}
+        onClose={() => setShowSeniorPassModal(false)}
+        examType={selectedBoard}
+        onSuccess={() => handleOpenPastPaper()}
+      />
     </div>
   );
 };

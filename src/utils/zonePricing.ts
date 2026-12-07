@@ -69,6 +69,8 @@ export function getZoneById(zoneId: string): BeninZone | undefined {
   return (beninZonesData.zones as BeninZone[]).find((z) => z.id === zoneId);
 }
 
+export const getBeninZoneById = getZoneById;
+
 export function getZonesByCorridor(corridorName: string): BeninZone[] {
   return (beninZonesData.zones as BeninZone[]).filter((z) => z.corridor === corridorName);
 }

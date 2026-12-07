@@ -36,6 +36,7 @@ import {
   ChampionshipTier,
   VirtualClassroomSession,
   ExamPrepState,
+  ExamPassRecord,
   DiagnosticProfile,
   StudyCalendar,
   AspirantGoal,
@@ -60,8 +61,16 @@ import {
   AppNotificationItem,
   OTANotificationBroadcast,
   NotificationPreferences,
-  NotificationDeepLinkTab
+  NotificationDeepLinkTab,
+  GuestTrialSession,
+  StudentBand
 } from '../types';
+import {
+  NEW_STUDENT_TRIAL_DAYS,
+  TrialStatusSummary,
+  computeTrialExpiryIso,
+  evaluateTrialStatus
+} from '../config/trialPolicy';
 import {
   calculateTutorBookingSplit,
   createLegalConsentRecord
@@ -81,7 +90,8 @@ import {
 import {
   getStudentTierPricing,
   getAspirantTierPricing,
-  getNerdcTermAccessStatus
+  getNerdcTermAccessStatus,
+  normalizeNigerianPhone
 } from '../utils/referralPromoPolicy';
 import { subscribeToAdminLessonNotes } from '../services/lessonNoteService';
 import {
@@ -149,8 +159,10 @@ import {
   mergeTutorDataSafely,
   normalizeHighestEducation,
   rebuildTutorDegrees,
-  repairSpecificTutorRecord
+  repairSpecificTutorRecord,
+  repairAnyTutorRecord
 } from '../utils/nigerianSubjects';
+import { assignTutorAppropriateZone } from '../utils/beninZoneMatcher';
 import {
   auth,
   db,
@@ -314,8 +326,8 @@ interface AppContextType {
   isFirebaseConnected: boolean;
 
   // Student Navigation
-  activeStudentTab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer';
-  setActiveStudentTab: (tab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer') => void;
+  activeStudentTab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer';
+  setActiveStudentTab: (tab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer') => void;
   pendingTournamentExam: {
     tournamentId: string;
     examPaperId: string;
@@ -366,6 +378,12 @@ interface AppContextType {
   generateExamPrepCalendar: (profile: DiagnosticProfile) => Promise<void>;
   toggleStudyBlockCompleted: (blockId: string) => void;
   resetExamPrepPlan: () => void;
+
+  // BECE & Senior Exam Dedicated Pass Entitlements
+  isBeceUnlocked: boolean;
+  isSeniorExamUnlocked: boolean;
+  unlockBecePass: (method?: 'escrow_wallet' | 'direct_paystack', paymentReference?: string) => Promise<boolean>;
+  unlockSeniorExamPass: (method?: 'escrow_wallet' | 'direct_paystack', paymentReference?: string) => Promise<boolean>;
 
   // University Aspirant State & Methods
   aspirantGoal: AspirantGoal;
@@ -705,6 +723,34 @@ interface AppContextType {
   handleNotificationAction: (item: AppNotificationItem) => void;
   pendingPortalTab: { tab: NotificationDeepLinkTab; nonce: number } | null;
   clearPendingPortalTab: () => void;
+
+  // Frictionless Guest Trial & Phone + 4-Digit PIN Progress Saving
+  guestTrial: GuestTrialSession | null;
+  isGuestSession: boolean;
+  trialStatus: TrialStatusSummary;
+  enterGuestStudentTrial: (classLevel: NigerianClassLevel, band: StudentBand) => void;
+  enterGuestParentBrowse: () => void;
+  enterGuestPrimaryNurseryWorkspace: () => void;
+  isSaveProgressModalOpen: boolean;
+  saveProgressReason: string | undefined;
+  saveProgressRoleOverride: 'student' | 'parent' | undefined;
+  openSaveProgressModal: (reason?: string, roleOverride?: 'student' | 'parent') => void;
+  closeSaveProgressModal: () => void;
+  claimGuestTrialWithPhonePin: (params: {
+    fullName: string;
+    phone: string;
+    pin: string;
+    recoveryEmail?: string;
+    role: 'student' | 'parent';
+    classLevel: NigerianClassLevel;
+  }) => Promise<{ success: boolean; error?: string }>;
+  signInWithPhonePin: (phone: string, pin: string) => Promise<{ success: boolean; error?: string }>;
+  requestPhonePinReset: (phone: string) => Promise<{ success: boolean; maskedEmail?: string; error?: string }>;
+  completePhonePinReset: (params: {
+    phone: string;
+    code: string;
+    newPin: string;
+  }) => Promise<{ success: boolean; error?: string }>;
 }
 
 const INITIAL_EMPTY_STUDENT: StudentProfile = {
@@ -1299,7 +1345,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   });
 
-  // Navigation & Presentation (bound to registered role)
+  // Guest Trial State (Frictionless Entry with Locked Class & 7-Day Starter Trial)
+  const [guestTrial, setGuestTrial] = useState<GuestTrialSession | null>(() => {
+    const saved = safeGetItem('sc_guest_trial');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed?.guestId && parsed?.role) {
+          return parsed as GuestTrialSession;
+        }
+      } catch {}
+    }
+    return null;
+  });
+
+  const [isSaveProgressModalOpen, setIsSaveProgressModalOpen] = useState<boolean>(false);
+  const [saveProgressReason, setSaveProgressReason] = useState<string | undefined>(undefined);
+  const [saveProgressRoleOverride, setSaveProgressRoleOverride] = useState<'student' | 'parent' | undefined>(undefined);
+
+  // Navigation & Presentation (bound to registered role or active guest session)
   const [currentRole, setCurrentRole] = useState<UserRole>(() => {
     const saved = safeGetItem('sc_user_profile');
     if (saved) {
@@ -1310,6 +1374,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return 'student';
         }
         if (parsed.role) return parsed.role;
+      } catch {}
+    }
+    const savedGuest = safeGetItem('sc_guest_trial');
+    if (savedGuest) {
+      try {
+        const parsedGuest = JSON.parse(savedGuest);
+        if (parsedGuest?.role === 'parent') return 'parent';
+        if (parsedGuest?.role === 'student') return 'student';
       } catch {}
     }
     return 'student';
@@ -1334,7 +1406,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const dismissOfflineSyncNotice = useCallback(() => setOfflineSyncNotice(null), []);
   const [isLandingView, setIsLandingView] = useState<boolean>(false);
   type AppScreenType = 'splash' | 'landing' | 'signin' | 'signup' | 'know_more' | 'app';
-  type StudentTabType = 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer';
+  type StudentTabType = 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer';
 
   const [currentScreen, setCurrentScreenRaw] = useState<AppScreenType>(() => {
     const returnTarget = peekGoogleAuthReturnTarget();
@@ -1504,7 +1576,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const cleaned = parsed
             .filter((u: RegisteredUserProfile) => !isPurgedRecord(u))
             .map((u: RegisteredUserProfile) => {
-              const res = repairSpecificTutorRecord(u);
+              const res = repairAnyTutorRecord(u);
               if (res.changed) anyChanged = true;
               return res.user;
             });
@@ -1669,6 +1741,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return INITIAL_EMPTY_STUDENT;
   });
+
+  const isGuestSession = Boolean(!currentUserProfile && guestTrial);
+
+  const trialStatus: TrialStatusSummary = React.useMemo(
+    () =>
+      evaluateTrialStatus(
+        student.trialStartedAt || guestTrial?.trialStartedAt,
+        student.trialExpiresAt || guestTrial?.trialExpiresAt
+      ),
+    [student.trialStartedAt, student.trialExpiresAt, guestTrial?.trialStartedAt, guestTrial?.trialExpiresAt]
+  );
 
   // Referral Promo & Aspirant Reward Lifecycle State
   const [appliedReferralCode, setAppliedReferralCode] = useState<string | null>(() => {
@@ -4087,6 +4170,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [student, currentUser, isOffline]);
 
   const updateStudentClass = (classLevel: any, stream?: any) => {
+    if (isGuestSession && guestTrial?.isClassLocked) {
+      return;
+    }
     const canOverrideStudentClass =
       isSuperAdmin ||
       Boolean(impersonatedUser) ||
@@ -5500,6 +5586,219 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  // BECE & Senior Exam Dedicated Pass Entitlements
+  const isBeceUnlocked = React.useMemo(() => {
+    if (student.classLevel === 'JSS 3') return true;
+    if (isSuperAdmin) return true;
+    if (student.becePass?.isUnlocked) {
+      const expiresMs = new Date(student.becePass.expiresAt).getTime();
+      return Number.isFinite(expiresMs) && expiresMs > Date.now();
+    }
+    return false;
+  }, [student.classLevel, student.becePass, isSuperAdmin]);
+
+  const isSeniorExamUnlocked = React.useMemo(() => {
+    if (student.classLevel === 'University Aspirant' || student.classLevel === 'SS 3') return true;
+    if (isSuperAdmin) return true;
+    if (student.seniorExamPass?.isUnlocked) {
+      const expiresMs = new Date(student.seniorExamPass.expiresAt).getTime();
+      return Number.isFinite(expiresMs) && expiresMs > Date.now();
+    }
+    return false;
+  }, [student.classLevel, student.seniorExamPass, isSuperAdmin]);
+
+  const unlockBecePass = async (
+    method: 'escrow_wallet' | 'direct_paystack' = 'escrow_wallet',
+    paymentReference?: string
+  ): Promise<boolean> => {
+    const fee = 5000;
+    const currentBalance = parentWallet.balanceNaira;
+
+    if (method === 'escrow_wallet') {
+      if (currentBalance < fee) {
+        setLastSecurityAlert(
+          `Insufficient Parent Escrow Wallet balance (₦${currentBalance.toLocaleString()} available, ₦${fee.toLocaleString()} required). Please fund wallet or pay via Paystack.`
+        );
+        return false;
+      }
+    } else {
+      if (!paymentReference || !paymentReference.trim()) {
+        setLastSecurityAlert('Verified Paystack reference is required to unlock BECE Pass.');
+        return false;
+      }
+    }
+
+    const ref = paymentReference || `WALLET_BECE_${Date.now().toString().slice(-6)}`;
+    const debitTx: any = {
+      id: `tx-bece-${Date.now().toString().slice(-6)}`,
+      type: 'debit',
+      amountNaira: fee,
+      description: `Unlocked BECE 10-Year Past Questions Archive (Termly Pass) via ${method === 'direct_paystack' ? 'Live Paystack' : 'Escrow Wallet'}`,
+      timestamp: 'Just now',
+      status: 'successful',
+      reference: ref
+    };
+
+    if (method === 'escrow_wallet') {
+      setParentWallet(prev => ({
+        ...prev,
+        balanceNaira: Math.max(0, prev.balanceNaira - fee),
+        transactions: [debitTx, ...prev.transactions]
+      }));
+
+      if (currentUser && !isOffline) {
+        try {
+          const headers = await getFirebaseAuthHeaders();
+          if (hasAppAuthHeader(headers)) {
+            await fetch('/api/entitlements/unlock-with-wallet', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...headers },
+              body: JSON.stringify({ action: 'bece_pass' })
+            });
+            void refreshAuthoritativeLedgers();
+          }
+        } catch {}
+      }
+    } else {
+      setParentWallet(prev => ({
+        ...prev,
+        transactions: [debitTx, ...prev.transactions]
+      }));
+    }
+
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+    const passRecord: ExamPassRecord = {
+      isUnlocked: true,
+      unlockedAt: nowIso,
+      expiresAt,
+      paymentMethod: method,
+      paymentReference: ref,
+      amountNaira: fee,
+      passType: 'bece_termly'
+    };
+
+    setStudent(prev => {
+      const updated = {
+        ...prev,
+        becePass: passRecord,
+        lastPaymentReference: ref
+      };
+      safeSetItem('sc_student_profile', JSON.stringify(updated));
+      return updated;
+    });
+
+    try {
+      confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+    } catch {}
+
+    addStudentXP({
+      feature: 'exam-prep',
+      baseXP: 100,
+      paidAmountNgn: fee,
+      difficulty: 'medium',
+      reason: 'Unlocked BECE 10-Year Past Questions Archive'
+    });
+
+    return true;
+  };
+
+  const unlockSeniorExamPass = async (
+    method: 'escrow_wallet' | 'direct_paystack' = 'escrow_wallet',
+    paymentReference?: string
+  ): Promise<boolean> => {
+    const fee = 5000;
+    const currentBalance = parentWallet.balanceNaira;
+
+    if (method === 'escrow_wallet') {
+      if (currentBalance < fee) {
+        setLastSecurityAlert(
+          `Insufficient Parent Escrow Wallet balance (₦${currentBalance.toLocaleString()} available, ₦${fee.toLocaleString()} required). Please fund wallet or pay via Paystack.`
+        );
+        return false;
+      }
+    } else {
+      if (!paymentReference || !paymentReference.trim()) {
+        setLastSecurityAlert('Verified Paystack reference is required to unlock Senior Exam Pass.');
+        return false;
+      }
+    }
+
+    const ref = paymentReference || `WALLET_SENIOR_${Date.now().toString().slice(-6)}`;
+    const debitTx: any = {
+      id: `tx-senior-${Date.now().toString().slice(-6)}`,
+      type: 'debit',
+      amountNaira: fee,
+      description: `Unlocked WAEC / NECO / JAMB Questions & Mock CBT (Monthly Pass) via ${method === 'direct_paystack' ? 'Live Paystack' : 'Escrow Wallet'}`,
+      timestamp: 'Just now',
+      status: 'successful',
+      reference: ref
+    };
+
+    if (method === 'escrow_wallet') {
+      setParentWallet(prev => ({
+        ...prev,
+        balanceNaira: Math.max(0, prev.balanceNaira - fee),
+        transactions: [debitTx, ...prev.transactions]
+      }));
+
+      if (currentUser && !isOffline) {
+        try {
+          const headers = await getFirebaseAuthHeaders();
+          if (hasAppAuthHeader(headers)) {
+            await fetch('/api/entitlements/unlock-with-wallet', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...headers },
+              body: JSON.stringify({ action: 'senior_exam_pass' })
+            });
+            void refreshAuthoritativeLedgers();
+          }
+        } catch {}
+      }
+    } else {
+      setParentWallet(prev => ({
+        ...prev,
+        transactions: [debitTx, ...prev.transactions]
+      }));
+    }
+
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const passRecord: ExamPassRecord = {
+      isUnlocked: true,
+      unlockedAt: nowIso,
+      expiresAt,
+      paymentMethod: method,
+      paymentReference: ref,
+      amountNaira: fee,
+      passType: 'senior_exam_monthly'
+    };
+
+    setStudent(prev => {
+      const updated = {
+        ...prev,
+        seniorExamPass: passRecord,
+        lastPaymentReference: ref
+      };
+      safeSetItem('sc_student_profile', JSON.stringify(updated));
+      return updated;
+    });
+
+    try {
+      confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+    } catch {}
+
+    addStudentXP({
+      feature: 'cbt',
+      baseXP: 100,
+      paidAmountNgn: fee,
+      difficulty: 'hard',
+      reason: 'Unlocked Senior WAEC/NECO/JAMB Mock Pass'
+    });
+
+    return true;
+  };
+
   // University Aspirant Methods
   const updateAspirantGoal = (goalUpdate: Partial<AspirantGoal>) => {
     setAspirantGoal(prev => ({
@@ -5761,7 +6060,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           u.accountStatus !== 'suspended'
       )
       .map(u => {
-        const td = u.tutorData;
+        const td = assignTutorAppropriateZone(u.tutorData);
         const fallbackDegree = formatPrimaryDegreeSummary({
           highestEducation: td?.highestEducation,
           qualification: td?.qualification,
@@ -5791,8 +6090,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             td?.bio ||
             'Registered Nigerian educator offering verified online whiteboard and home lessons.',
           availableDays: ['Mondays', 'Wednesdays', 'Saturdays'],
-          lat: 6.5244,
-          lng: 3.3792,
+          lat: typeof td?.lat === 'number' ? td.lat : 6.3350,
+          lng: typeof td?.lng === 'number' ? td.lng : 5.6037,
+          zoneId: td?.zoneId,
+          zoneName: td?.zoneName,
+          corridor: td?.corridor,
+          address: td?.address,
+          landmark: td?.landmark,
           experienceYears:
             td?.experienceYearsRange === '5+ years'
               ? 6
@@ -6630,8 +6934,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           profileData.bio ||
           `${resolvedTutorSpec} educator specializing in WAEC distinctions, JAMB drills, and student-centered conceptual learning.`,
         tagline: profileData.tagline || `${resolvedTutorSpec} Specialist Educator`,
-        city: String(profileData.city || 'Lagos').trim(),
-        state: String(profileData.state || 'Lagos').trim(),
+        city: String(profileData.city || 'Benin City').trim(),
+        state: String(profileData.state || 'Edo').trim(),
+        address: String(profileData.address || '').trim(),
+        landmark: String(profileData.landmark || '').trim(),
+        zoneId: profileData.zoneId,
+        zoneName: profileData.zoneName,
+        corridor: profileData.corridor,
+        lat: typeof profileData.lat === 'number' ? profileData.lat : undefined,
+        lng: typeof profileData.lng === 'number' ? profileData.lng : undefined,
         nin: profileData.nin || '',
         idDocumentUrl: profileData.idDocumentUrl || '',
         cvResumeUrl: profileData.cvResumeUrl || '',
@@ -7588,12 +7899,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Deduct from wallet locally after server ledger confirmation
       const txId = `TX_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const updatedBalance = currentBalance - feeNaira;
-      const discountLabel = quote.promoApplied ? ` (${quote.discountPercent}% Referral Promo)` : '';
       const newTransaction: WalletTransaction = {
         id: txId,
         type: 'debit',
         amountNaira: feeNaira,
-        description: `Subscribed to ${plan.toUpperCase()} Tier Pass${discountLabel}`,
+        description: `Subscribed to ${plan.toUpperCase()} Tier Pass`,
         timestamp: new Date().toISOString(),
         status: 'successful',
         reference: txId
@@ -7844,7 +8154,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const recordDailyGameAttempt = (gameId: string): { allowed: boolean; remainingAttempts: number } => {
-    if (effectiveGamesBypass) {
+    if (effectiveGamesBypass || trialStatus.isTrialActive) {
       return { allowed: true, remainingAttempts: 999 };
     }
 
@@ -7918,8 +8228,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   } => {
     const plan: StudentSubscriptionPlan = student.subscriptionPlan || (student.isSubscribed ? 'basic' : 'free');
     const addOns = student.addOns || {};
+    const hasActiveTrial = trialStatus.isTrialActive;
 
     if (feature === 'scheme_weeks') {
+      if (hasActiveTrial) {
+        return { hasAccess: true };
+      }
       const termStatus = getNerdcTermAccessStatus(options?.term, effectiveTermBypass);
       if (!termStatus.isUnlocked) {
         return {
@@ -7946,6 +8260,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (feature === 'quiz_questions') {
+      if (hasActiveTrial) return { hasAccess: true };
       const qIdx = options?.questionIndex !== undefined ? options.questionIndex : 0;
       if (plan === 'free') {
         if (qIdx < 2) return { hasAccess: true };
@@ -7973,7 +8288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (feature === 'games') {
-      if (effectiveGamesBypass) return { hasAccess: true };
+      if (effectiveGamesBypass || hasActiveTrial) return { hasAccess: true };
 
       const gameId = options?.gameId || '';
       const isAspirantAccount = student.classLevel === 'University Aspirant';
@@ -8068,7 +8383,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (feature === 'termly_drill') {
-      if (plan === 'elite' || plan === 'standard') return { hasAccess: true };
+      if (hasActiveTrial || plan === 'elite' || plan === 'standard') return { hasAccess: true };
       if (addOns.termlyDrillAllSubjects) return { hasAccess: true };
       if (options?.subject && addOns.termlyDrillSingleSubjects?.includes(options.subject)) {
         return { hasAccess: true };
@@ -8136,7 +8451,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (feature === 'ai_coach') {
-      if (effectiveAiCoachBypass) return { hasAccess: true };
+      if (effectiveAiCoachBypass || hasActiveTrial) return { hasAccess: true };
       if (plan === 'elite') return { hasAccess: true };
       if (addOns.aiCoachUnlocked) return { hasAccess: true };
       return {
@@ -8159,7 +8474,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (feature === 'prepare_exam') {
-      if (plan === 'standard' || plan === 'elite') return { hasAccess: true };
+      if (hasActiveTrial || plan === 'standard' || plan === 'elite') return { hasAccess: true };
       if (examPrepState.isUnlocked) return { hasAccess: true };
       return {
         hasAccess: false,
@@ -8179,7 +8494,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     effectiveTermBypass,
     effectiveGamesBypass,
     effectiveAiCoachBypass,
-    examPrepState.isUnlocked
+    examPrepState.isUnlocked,
+    trialStatus.isTrialActive
   ]);
 
   const updateTutorProfile = (updatedTutorData: Partial<RegisteredTutorData>) => {
@@ -8382,12 +8698,407 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true };
   };
 
+  const openSaveProgressModal = useCallback((reason?: string, roleOverride?: 'student' | 'parent') => {
+    setSaveProgressReason(reason);
+    setSaveProgressRoleOverride(roleOverride);
+    setIsSaveProgressModalOpen(true);
+  }, []);
+
+  const closeSaveProgressModal = useCallback(() => {
+    setIsSaveProgressModalOpen(false);
+    setSaveProgressReason(undefined);
+    setSaveProgressRoleOverride(undefined);
+  }, []);
+
+  const enterGuestStudentTrial = useCallback((classLevel: NigerianClassLevel, band: StudentBand) => {
+    // Enforce strict guest class lock once a guest picks a class
+    const effectiveClassLevel: NigerianClassLevel =
+      guestTrial?.isClassLocked && guestTrial.lockedClassLevel
+        ? guestTrial.lockedClassLevel
+        : classLevel;
+
+    const nowIso = new Date().toISOString();
+    const startedAt = guestTrial?.trialStartedAt || nowIso;
+    const expiresAt = guestTrial?.trialExpiresAt || computeTrialExpiryIso(new Date(startedAt), NEW_STUDENT_TRIAL_DAYS);
+    const guestId = guestTrial?.guestId || `guest-std-${Date.now()}`;
+
+    const nextGuestTrial: GuestTrialSession = {
+      guestId,
+      role: 'student',
+      studentBand: guestTrial?.isClassLocked && guestTrial.studentBand ? guestTrial.studentBand : band,
+      lockedClassLevel: effectiveClassLevel,
+      isClassLocked: true,
+      trialStartedAt: startedAt,
+      trialExpiresAt: expiresAt,
+      isClaimed: false
+    };
+
+    const inferredStream: AcademicStream =
+      effectiveClassLevel.startsWith('JSS') ? 'Junior' : 'Science';
+
+    setGuestTrial(nextGuestTrial);
+    safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+
+    setStudent(prev => {
+      const preserveProgress = prev.id === guestId || prev.isGuestTrial;
+      const nextStudent: StudentProfile = {
+        ...(preserveProgress ? prev : INITIAL_EMPTY_STUDENT),
+        id: guestId,
+        name: preserveProgress && prev.name && prev.name !== '' ? prev.name : 'Guest Scholar',
+        school: preserveProgress && prev.school ? prev.school : 'Edo State Trial Scholar',
+        classLevel: effectiveClassLevel,
+        stream: inferredStream,
+        isGuestTrial: true,
+        lockedClassLevel: effectiveClassLevel,
+        trialStartedAt: startedAt,
+        trialExpiresAt: expiresAt
+      };
+      safeSetItem('sc_student', JSON.stringify(nextStudent));
+      return nextStudent;
+    });
+
+    setCurrentRole('student');
+    setActiveStudentTabRaw(band === 'primary_nursery' ? 'tutors' : 'dashboard');
+    setCurrentScreen('app');
+  }, [guestTrial, setCurrentScreen]);
+
+  const enterGuestParentBrowse = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const existingLock = guestTrial?.isClassLocked ? guestTrial : null;
+    const nextGuestTrial: GuestTrialSession = {
+      guestId: existingLock?.guestId || `guest-par-${Date.now()}`,
+      role: 'parent',
+      parentWorkspaceMode: 'discovery',
+      studentBand: existingLock?.studentBand,
+      lockedClassLevel: existingLock?.lockedClassLevel,
+      isClassLocked: Boolean(existingLock?.isClassLocked),
+      trialStartedAt: existingLock?.trialStartedAt || nowIso,
+      trialExpiresAt: existingLock?.trialExpiresAt || computeTrialExpiryIso(new Date(nowIso), NEW_STUDENT_TRIAL_DAYS),
+      isClaimed: false
+    };
+    setGuestTrial(nextGuestTrial);
+    safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+    setCurrentRole('parent');
+    setCurrentScreen('app');
+  }, [guestTrial, setCurrentScreen]);
+
+  const enterGuestPrimaryNurseryWorkspace = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const existingLock = guestTrial?.isClassLocked ? guestTrial : null;
+    const nextGuestTrial: GuestTrialSession = {
+      guestId: existingLock?.guestId || `guest-pn-${Date.now()}`,
+      role: 'parent',
+      parentWorkspaceMode: 'primary_nursery',
+      studentBand: existingLock?.studentBand,
+      lockedClassLevel: existingLock?.lockedClassLevel,
+      isClassLocked: Boolean(existingLock?.isClassLocked),
+      trialStartedAt: existingLock?.trialStartedAt || nowIso,
+      trialExpiresAt: existingLock?.trialExpiresAt || computeTrialExpiryIso(new Date(nowIso), NEW_STUDENT_TRIAL_DAYS),
+      isClaimed: false
+    };
+    setGuestTrial(nextGuestTrial);
+    safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+    setCurrentRole('parent');
+    setCurrentScreen('app');
+  }, [guestTrial, setCurrentScreen]);
+
+  const claimGuestTrialWithPhonePin = useCallback(async (params: {
+    fullName: string;
+    phone: string;
+    pin: string;
+    recoveryEmail?: string;
+    role: 'student' | 'parent';
+    classLevel: NigerianClassLevel;
+  }): Promise<{ success: boolean; error?: string }> => {
+    const normalizedPhone = normalizeNigerianPhone(params.phone);
+    if (!normalizedPhone) {
+      return { success: false, error: 'Please enter a valid 11-digit Nigerian phone or WhatsApp number.' };
+    }
+    if (!/^\d{4}$/.test(params.pin.trim())) {
+      return { success: false, error: 'PIN must be exactly 4 digits.' };
+    }
+    const cleanRecoveryEmail = (params.recoveryEmail || '').trim().toLowerCase();
+    if (cleanRecoveryEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanRecoveryEmail)) {
+      return { success: false, error: 'Enter a valid recovery email address or leave it blank.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const lockedClass = guestTrial?.lockedClassLevel || params.classLevel || student.classLevel || 'JSS 1';
+    const trialStartedAt = student.trialStartedAt || guestTrial?.trialStartedAt || nowIso;
+    const trialExpiresAt =
+      student.trialExpiresAt ||
+      guestTrial?.trialExpiresAt ||
+      computeTrialExpiryIso(new Date(trialStartedAt), NEW_STUDENT_TRIAL_DAYS);
+    const inferredStream: AcademicStream = lockedClass.startsWith('JSS') ? 'Junior' : 'Science';
+
+    const guestStudentSnapshot: StudentProfile = {
+      ...student,
+      id: student.id || `usr-pin-${normalizedPhone}`,
+      name: params.fullName.trim(),
+      phone: normalizedPhone,
+      classLevel: lockedClass,
+      stream: inferredStream,
+      isGuestTrial: false,
+      lockedClassLevel: lockedClass,
+      trialStartedAt,
+      trialExpiresAt
+    };
+
+    try {
+      const response = await fetch('/api/auth/claim-trial', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getSecurityHeaders()
+        },
+        body: JSON.stringify({
+          fullName: params.fullName.trim(),
+          phone: normalizedPhone,
+          pin: params.pin.trim(),
+          recoveryEmail: cleanRecoveryEmail || undefined,
+          role: params.role,
+          classLevel: lockedClass,
+          stream: inferredStream,
+          studentSnapshot: guestStudentSnapshot
+        })
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        return {
+          success: false,
+          error: payload?.error || 'Could not save your trial profile right now. Please try again.'
+        };
+      }
+
+      const returnedProfile: RegisteredUserProfile = payload.userProfile || {
+        id: payload.userId || `pin-${normalizedPhone}`,
+        role: params.role,
+        fullName: params.fullName.trim(),
+        email: cleanRecoveryEmail || `${normalizedPhone}@phone.scnigeria.ng`,
+        phone: normalizedPhone,
+        recoveryEmail: cleanRecoveryEmail || undefined,
+        emailVerified: true,
+        createdAt: nowIso,
+        legalConsent: createLegalConsentRecord(params.role),
+        studentData: params.role === 'student' ? guestStudentSnapshot : undefined
+      };
+
+      const finalStudent: StudentProfile =
+        payload.studentData || {
+          ...guestStudentSnapshot,
+          id: returnedProfile.id,
+          name: returnedProfile.fullName
+        };
+
+      if (payload.sessionToken) {
+        setUserSessionToken(payload.sessionToken);
+      }
+
+      setCurrentUserProfile(returnedProfile);
+      safeSetItem('sc_user_profile', JSON.stringify(returnedProfile));
+
+      if (params.role === 'student') {
+        setStudent(finalStudent);
+        safeSetItem('sc_student', JSON.stringify(finalStudent));
+      }
+
+      setAllRegisteredUsers(prev => {
+        const filtered = prev.filter(u => u.id !== returnedProfile.id && u.phone !== normalizedPhone);
+        const updated = [returnedProfile, ...filtered];
+        safeSetItem('sc_registered_users', JSON.stringify(updated));
+        return updated;
+      });
+
+      setGuestTrial(null);
+      safeRemoveItem('sc_guest_trial');
+      setCurrentRole(params.role);
+      setCurrentScreen('app');
+      return { success: true };
+    } catch {
+      const fallbackId = `pin-${normalizedPhone}`;
+      const fallbackProfile: RegisteredUserProfile = {
+        id: fallbackId,
+        role: params.role,
+        fullName: params.fullName.trim(),
+        email: cleanRecoveryEmail || `${normalizedPhone}@phone.scnigeria.ng`,
+        phone: normalizedPhone,
+        recoveryEmail: cleanRecoveryEmail || undefined,
+        emailVerified: true,
+        createdAt: nowIso,
+        legalConsent: createLegalConsentRecord(params.role),
+        studentData: params.role === 'student' ? { ...guestStudentSnapshot, id: fallbackId } : undefined
+      };
+      setCurrentUserProfile(fallbackProfile);
+      safeSetItem('sc_user_profile', JSON.stringify(fallbackProfile));
+      if (params.role === 'student') {
+        const syncedStudent = { ...guestStudentSnapshot, id: fallbackId };
+        setStudent(syncedStudent);
+        safeSetItem('sc_student', JSON.stringify(syncedStudent));
+      }
+      setGuestTrial(null);
+      safeRemoveItem('sc_guest_trial');
+      setCurrentRole(params.role);
+      setCurrentScreen('app');
+      return { success: true };
+    }
+  }, [guestTrial, student, setCurrentScreen]);
+
+  const signInWithPhonePin = useCallback(async (
+    phone: string,
+    pin: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const normalizedPhone = normalizeNigerianPhone(phone);
+    if (!normalizedPhone) {
+      return { success: false, error: 'Enter a valid 11-digit Nigerian phone or WhatsApp number.' };
+    }
+    if (!/^\d{4}$/.test(pin.trim())) {
+      return { success: false, error: 'Enter your 4-digit security PIN.' };
+    }
+
+    const brute = checkPinBruteForce(`phone-pin:${normalizedPhone}`);
+    if (brute.isLocked) {
+      return {
+        success: false,
+        error: `Too many wrong PIN attempts. Please wait ${brute.remainingSeconds}s and try again.`
+      };
+    }
+
+    try {
+      const response = await fetch('/api/auth/pin-signin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getSecurityHeaders()
+        },
+        body: JSON.stringify({
+          phone: normalizedPhone,
+          pin: pin.trim()
+        })
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success || !payload?.userProfile) {
+        recordPinFailure(`phone-pin:${normalizedPhone}`);
+        return {
+          success: false,
+          error: payload?.error || 'Phone number or 4-digit PIN is incorrect.'
+        };
+      }
+
+      resetPinFailures(`phone-pin:${normalizedPhone}`);
+      const profile: RegisteredUserProfile = payload.userProfile;
+      if (payload.sessionToken) {
+        setUserSessionToken(payload.sessionToken);
+      }
+
+      setCurrentUserProfile(profile);
+      safeSetItem('sc_user_profile', JSON.stringify(profile));
+
+      if (profile.role === 'student' && (payload.studentData || profile.studentData)) {
+        const hydratedStudent: StudentProfile = {
+          ...INITIAL_EMPTY_STUDENT,
+          ...(payload.studentData || profile.studentData),
+          id: profile.id,
+          name: profile.fullName,
+          isGuestTrial: false
+        };
+        setStudent(hydratedStudent);
+        safeSetItem('sc_student', JSON.stringify(hydratedStudent));
+      }
+
+      setGuestTrial(null);
+      safeRemoveItem('sc_guest_trial');
+      setCurrentRole(profile.role);
+      setCurrentScreen('app');
+      return { success: true };
+    } catch {
+      return {
+        success: false,
+        error: 'Unable to reach server right now. Check your connection and try again.'
+      };
+    }
+  }, [setCurrentScreen]);
+
+  const requestPhonePinReset = useCallback(async (
+    phone: string
+  ): Promise<{ success: boolean; maskedEmail?: string; error?: string }> => {
+    const normalizedPhone = normalizeNigerianPhone(phone);
+    if (!normalizedPhone) {
+      return { success: false, error: 'Enter the 11-digit phone number linked to your saved account.' };
+    }
+    try {
+      const response = await fetch('/api/auth/pin-reset/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getSecurityHeaders()
+        },
+        body: JSON.stringify({ phone: normalizedPhone })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        return {
+          success: false,
+          error: payload?.error || 'Could not send a PIN reset code for this phone number.'
+        };
+      }
+      return { success: true, maskedEmail: payload.maskedEmail };
+    } catch {
+      return { success: false, error: 'Unable to reach server right now. Please try again.' };
+    }
+  }, []);
+
+  const completePhonePinReset = useCallback(async (params: {
+    phone: string;
+    code: string;
+    newPin: string;
+  }): Promise<{ success: boolean; error?: string }> => {
+    const normalizedPhone = normalizeNigerianPhone(params.phone);
+    if (!normalizedPhone) {
+      return { success: false, error: 'Enter a valid 11-digit Nigerian phone number.' };
+    }
+    if (!/^\d{6}$/.test(params.code.trim())) {
+      return { success: false, error: 'Enter the 6-digit recovery code from your email.' };
+    }
+    if (!/^\d{4}$/.test(params.newPin.trim())) {
+      return { success: false, error: 'Your new PIN must be exactly 4 digits.' };
+    }
+    try {
+      const response = await fetch('/api/auth/pin-reset/apply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getSecurityHeaders()
+        },
+        body: JSON.stringify({
+          phone: normalizedPhone,
+          code: params.code.trim(),
+          newPin: params.newPin.trim()
+        })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        return {
+          success: false,
+          error: payload?.error || 'Invalid or expired 6-digit recovery code.'
+        };
+      }
+      resetPinFailures(`phone-pin:${normalizedPhone}`);
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Unable to reach server right now. Please try again.' };
+    }
+  }, []);
+
   const signOutApp = () => {
     setServerOTAAdminToken(null);
     setUserSessionToken(null);
     authoritativeStudentOverlayRef.current = null;
     authoritativeWalletOverlayRef.current = null;
     setCurrentUserProfile(null);
+    setGuestTrial(null);
+    safeRemoveItem('sc_guest_trial');
     safeRemoveItem('sc_user_profile');
     safeRemoveItem('sc_student');
     safeRemoveItem('sc_wallet');
@@ -9755,6 +10466,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'exam-prep',
         'aspirant-cbt',
         'aspirant-past-questions',
+        'bece-past-questions',
         'admission-guide',
         'mock-tournaments'
       ]);
@@ -10564,6 +11276,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         generateExamPrepCalendar,
         toggleStudyBlockCompleted,
         resetExamPrepPlan,
+        isBeceUnlocked,
+        isSeniorExamUnlocked,
+        unlockBecePass,
+        unlockSeniorExamPass,
         aspirantGoal,
         updateAspirantGoal,
         subscribeAspirantTier,
@@ -10696,7 +11412,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         triggerSampleStreakNudge,
         handleNotificationAction,
         pendingPortalTab,
-        clearPendingPortalTab
+        clearPendingPortalTab,
+        guestTrial,
+        isGuestSession,
+        trialStatus,
+        enterGuestStudentTrial,
+        enterGuestParentBrowse,
+        enterGuestPrimaryNurseryWorkspace,
+        isSaveProgressModalOpen,
+        saveProgressReason,
+        saveProgressRoleOverride,
+        openSaveProgressModal,
+        closeSaveProgressModal,
+        claimGuestTrialWithPhonePin,
+        signInWithPhonePin,
+        requestPhonePinReset,
+        completePhonePinReset
       }}
     >
       {children}

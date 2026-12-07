@@ -109,7 +109,7 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
   const handleApplyReferral = async () => {
     const clean = referralInput.trim().toUpperCase();
     if (!clean) {
-      setRefFeedback({ valid: false, text: 'Enter a referral code to apply the 20% promo.' });
+      setRefFeedback({ valid: false, text: 'Enter a valid Growth Partner code.' });
       return;
     }
     setIsCheckingRef(true);
@@ -119,9 +119,7 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
       setReferralInput(res.referralCode || clean);
       setRefFeedback({
         valid: true,
-        text: isSecondaryGeneral && promoWindowOpen
-          ? `Verified (${res.partnerName}). 20% discount applied to JSS 1–SS 3 plans through Jan 3, 2027.`
-          : `Verified (${res.partnerName}). Referral attributed to your account.`
+        text: `Verified (${res.partnerName}). Partner linked for official accreditation and academic support.`
       });
     } else {
       setRefFeedback({ valid: false, text: res.error || 'Invalid or inactive referral code.' });
@@ -499,16 +497,16 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
         {/* TAB 1: 4-TIER SUBSCRIPTION COMPARISON */}
         {activeTab === 'tiers' && !successReceipt && (
           <>
-            {/* Referral Promo Code Bar */}
-            {isSecondaryGeneral && promoWindowOpen && (
-              <div className="bg-slate-950/90 border border-emerald-700/50 rounded-2xl p-3.5 space-y-2">
+            {/* Growth Partner Referral Code Bar */}
+            {isSecondaryGeneral && (
+              <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 space-y-2">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs">
-                    <Tag className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <Tag className="w-4 h-4 text-purple-400 shrink-0" />
                     <div>
-                      <span className="font-bold text-white">Have a Referral Code?</span>
+                      <span className="font-bold text-white">Have a Growth Partner Code?</span>
                       <span className="text-slate-400"> · </span>
-                      <span className="text-emerald-300 font-semibold">20% off JSS 1–SS 3 plans until Jan 3, 2027</span>
+                      <span className="text-slate-300 font-medium">Link your accredited school or mentor referral</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -616,19 +614,8 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
                     </span>
                   </div>
                   <div>
-                    {getQuote('basic').promoApplied ? (
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-2xl font-black text-emerald-300 font-mono tabular-nums">
-                          ₦{planPrices.basic.toLocaleString()}
-                        </span>
-                        <span className="text-xs text-slate-500 line-through font-mono tabular-nums">₦8,000</span>
-                      </div>
-                    ) : (
-                      <span className="text-2xl font-black text-white font-mono tabular-nums">₦8,000</span>
-                    )}
-                    <span className="text-[10px] text-slate-400 block">
-                      {getQuote('basic').promoApplied ? 'per term (20% referral discount)' : 'per academic term'}
-                    </span>
+                    <span className="text-2xl font-black text-white font-mono tabular-nums">₦8,000</span>
+                    <span className="text-[10px] text-slate-400 block">per academic term</span>
                   </div>
 
                   <ul className="text-[11px] text-slate-300 space-y-1.5 pt-2 border-t border-slate-800/80">
@@ -687,19 +674,8 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
                     </span>
                   </div>
                   <div>
-                    {getQuote('standard').promoApplied ? (
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-2xl font-black text-emerald-300 font-mono tabular-nums">
-                          ₦{planPrices.standard.toLocaleString()}
-                        </span>
-                        <span className="text-xs text-purple-300/60 line-through font-mono tabular-nums">₦15,000</span>
-                      </div>
-                    ) : (
-                      <span className="text-2xl font-black text-white font-mono tabular-nums">₦15,000</span>
-                    )}
-                    <span className="text-[10px] text-purple-300 block">
-                      {getQuote('standard').promoApplied ? 'per term (20% referral discount)' : 'per academic term'}
-                    </span>
+                    <span className="text-2xl font-black text-white font-mono tabular-nums">₦15,000</span>
+                    <span className="text-[10px] text-purple-300 block">per academic term</span>
                   </div>
 
                   <ul className="text-[11px] text-purple-100 space-y-1.5 pt-2 border-t border-purple-800/80">
@@ -759,19 +735,8 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
                     </span>
                   </div>
                   <div>
-                    {getQuote('elite').promoApplied ? (
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-2xl font-black text-emerald-300 font-mono tabular-nums">
-                          ₦{planPrices.elite.toLocaleString()}
-                        </span>
-                        <span className="text-xs text-amber-300/60 line-through font-mono tabular-nums">₦60,000</span>
-                      </div>
-                    ) : (
-                      <span className="text-2xl font-black text-white font-mono tabular-nums">₦60,000</span>
-                    )}
-                    <span className="text-[10px] text-amber-400 block">
-                      {getQuote('elite').promoApplied ? 'per term (20% referral discount)' : 'per academic term'}
-                    </span>
+                    <span className="text-2xl font-black text-white font-mono tabular-nums">₦60,000</span>
+                    <span className="text-[10px] text-amber-400 block">per academic term</span>
                   </div>
 
                   <ul className="text-[11px] text-amber-100 space-y-1.5 pt-2 border-t border-amber-800/80">
