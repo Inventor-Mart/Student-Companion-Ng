@@ -978,6 +978,54 @@ service cloud.firestore {
              data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
+    function isValidPublicTutorListing(data) {
+      return data.keys().hasAll([
+               'id', 'name', 'subjects', 'hourlyRateNaira', 'state',
+               'location', 'isNinVerified', 'education', 'status', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'name', 'tagline', 'subjects', 'rating', 'reviewCount',
+               'hourlyRateNaira', 'location', 'state', 'isNinVerified', 'education',
+               'avatarUrl', 'bio', 'availableDays', 'lat', 'lng', 'experienceYears',
+               'degrees', 'certifications', 'examSpecializations', 'curriculumHighlights',
+               'totalLessonsDelivered', 'completionRate', 'timetable', 'gender',
+               'zoneId', 'zoneTier', 'zoneName', 'corridor', 'supportsKGPrimary',
+               'status', 'updatedAt'
+             ]) &&
+             data.id is string && isValidId(data.id) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('tagline' in data) || data.tagline == null || (data.tagline is string && data.tagline.size() <= 160)) &&
+             data.subjects is list && data.subjects.size() >= 1 && data.subjects.size() <= 25 && data.subjects[0] is string &&
+             (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+             (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0)) &&
+             data.hourlyRateNaira is number && data.hourlyRateNaira >= 0 && data.hourlyRateNaira <= 1000000 &&
+             data.location is string && data.location.size() >= 1 && data.location.size() <= 150 &&
+             data.state is string && data.state.size() >= 1 && data.state.size() <= 80 &&
+             data.isNinVerified is bool &&
+             data.education is string && data.education.size() >= 1 && data.education.size() <= 200 &&
+             (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 1500)) &&
+             (!('availableDays' in data) || (data.availableDays is list && data.availableDays.size() <= 14 && (data.availableDays.size() == 0 || data.availableDays[0] is string))) &&
+             (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90)) &&
+             (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180)) &&
+             (!('experienceYears' in data) || (data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 80)) &&
+             (!('degrees' in data) || (data.degrees is list && data.degrees.size() <= 15 && (data.degrees.size() == 0 || data.degrees[0] is string))) &&
+             (!('certifications' in data) || (data.certifications is list && data.certifications.size() <= 20 && (data.certifications.size() == 0 || data.certifications[0] is string))) &&
+             (!('examSpecializations' in data) || (data.examSpecializations is list && data.examSpecializations.size() <= 20 && (data.examSpecializations.size() == 0 || data.examSpecializations[0] is string))) &&
+             (!('curriculumHighlights' in data) || (data.curriculumHighlights is list && data.curriculumHighlights.size() <= 20 && (data.curriculumHighlights.size() == 0 || data.curriculumHighlights[0] is string))) &&
+             (!('totalLessonsDelivered' in data) || (data.totalLessonsDelivered is number && data.totalLessonsDelivered >= 0)) &&
+             (!('completionRate' in data) || (data.completionRate is number && data.completionRate >= 0 && data.completionRate <= 100)) &&
+             (!('timetable' in data) || (data.timetable is list && data.timetable.size() <= 40 && (data.timetable.size() == 0 || data.timetable[0] is map))) &&
+             (!('gender' in data) || data.gender == null || data.gender in ['Male', 'Female', 'Other']) &&
+             (!('zoneId' in data) || data.zoneId == null || (data.zoneId is string && data.zoneId.size() <= 100)) &&
+             (!('zoneTier' in data) || data.zoneTier == null || data.zoneTier in ['COMMUNITY_ZONE', 'STANDARD_URBAN']) &&
+             (!('zoneName' in data) || data.zoneName == null || (data.zoneName is string && data.zoneName.size() <= 150)) &&
+             (!('corridor' in data) || data.corridor == null || (data.corridor is string && data.corridor.size() <= 150)) &&
+             (!('supportsKGPrimary' in data) || data.supportsKGPrimary is bool) &&
+             data.status in ['active', 'hidden'] &&
+             data.updatedAt is string && data.updatedAt.size() <= 60;
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Students Collection (Paid subscriptions, addOns, XP & rank locked to Admin/Server)
@@ -1497,6 +1545,15 @@ service cloud.firestore {
         allow get: if isValidId(docId) && (isAdmin() || (isVerified() && (get(/databases/$(database)/documents/tutor_dispatch_requests/$(requestId)).data.parentId == request.auth.uid || get(/databases/$(database)/documents/tutor_dispatch_requests/$(requestId)).data.matchedTutorId == request.auth.uid)));
         allow list, create, update, delete: if isAdmin();
       }
+    }
+
+    // 20. Zero-PII Public Tutor Marketplace Catalog (safe public read; tutor owner / Super Admin writes only)
+    match /public_tutors/{tutorId} {
+      allow get: if isValidId(tutorId);
+      allow list: if resource.data.status == 'active' || isAdmin();
+      allow create: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == tutorId && isValidPublicTutorListing(incoming());
+      allow update: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == existing().id && isValidPublicTutorListing(incoming());
+      allow delete: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId));
     }
   }
 }

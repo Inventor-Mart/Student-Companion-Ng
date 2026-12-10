@@ -1155,7 +1155,17 @@ export interface GitHubApkReleaseInfo {
   commitSha: string | null;
   signingMode: 'persistent' | 'ephemeral' | 'unknown';
   releasePageUrl: string | null;
+  releasesPageUrl?: string | null;
   publishedAt: string | null;
+  latestRunStatus?: 'queued' | 'in_progress' | 'completed' | string | null;
+}
+
+export interface NativeInstalledApkInfo {
+  isAndroidApk: boolean;
+  versionName: string;
+  semver: string;
+  buildNumber: number | null;
+  versionCode: number | null;
 }
 
 const CACHE_KEY_LATEST_APK = 'sc_ota_latest_apk_v1';
@@ -1168,13 +1178,99 @@ export function isBundledAndroidApkShell(): boolean {
   return /;\s*wv\)/i.test(ua) && host.includes('androidplatform');
 }
 
+export function getNativeInstalledApkInfo(): NativeInstalledApkInfo {
+  const isApk = isBundledAndroidApkShell();
+  let versionName = CURRENT_APP_VERSION;
+  let versionCode: number | null = null;
+  let buildNumber: number | null =
+    typeof __APK_BUILD_NUMBER__ === 'number' && __APK_BUILD_NUMBER__ > 0
+      ? __APK_BUILD_NUMBER__
+      : null;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const bridge = (window as any).StudentCompanionAndroid;
+      if (bridge && typeof bridge.getAppVersionInfo === 'function') {
+        const raw = bridge.getAppVersionInfo();
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : null;
+        if (parsed && typeof parsed.versionName === 'string' && parsed.versionName.trim()) {
+          versionName = parsed.versionName.trim();
+        }
+        if (parsed && Number.isFinite(Number(parsed.versionCode)) && Number(parsed.versionCode) > 0) {
+          versionCode = Number(parsed.versionCode);
+        }
+      }
+    } catch {
+      // Fallback to compile-time constants
+    }
+  }
+
+  const buildMatch = versionName.match(/(\d+\.\d+\.\d+)(?:-build\.(\d+))?/i);
+  const semver = buildMatch?.[1] || CURRENT_APP_VERSION;
+  if (buildNumber === null && buildMatch?.[2]) {
+    buildNumber = Number(buildMatch[2]);
+  }
+  if (buildNumber === null && versionCode !== null && versionCode >= 20000000) {
+    const remainder = versionCode % 10000;
+    if (remainder > 0) buildNumber = remainder;
+  }
+
+  return {
+    isAndroidApk: isApk,
+    versionName,
+    semver,
+    buildNumber,
+    versionCode
+  };
+}
+
+export function isNewerApkReleaseAvailable(
+  installed: NativeInstalledApkInfo,
+  latest: GitHubApkReleaseInfo | null
+): boolean {
+  if (!latest || !latest.apkReady) return false;
+  if (
+    installed.versionCode != null &&
+    latest.versionCode != null &&
+    latest.versionCode > installed.versionCode
+  ) {
+    return true;
+  }
+  if (
+    installed.buildNumber != null &&
+    latest.buildNumber != null &&
+    latest.buildNumber > installed.buildNumber
+  ) {
+    return true;
+  }
+  const latestSemver = latest.semver || latest.versionName || '';
+  if (latestSemver) {
+    const semverDiff = compareSemver(installed.semver, latestSemver);
+    if (semverDiff < 0) return true;
+  }
+  return false;
+}
+
+export function getApkDownloadHref(info: GitHubApkReleaseInfo | null): string | null {
+  if (!info?.apkReady) return null;
+  if (info.apkUrl && isValidSafeExternalUrl(info.apkUrl)) {
+    return info.apkUrl;
+  }
+  return '/api/download/android-apk';
+}
+
 export function getCachedLatestApkRelease(): GitHubApkReleaseInfo | null {
   return readLocalJson<GitHubApkReleaseInfo | null>(CACHE_KEY_LATEST_APK, null);
 }
 
-export async function fetchLatestGitHubApkRelease(): Promise<GitHubApkReleaseInfo> {
+export async function fetchLatestGitHubApkRelease(
+  forceRefresh = false
+): Promise<GitHubApkReleaseInfo> {
   try {
-    const res = await fetch('/api/android/apk-status', { cache: 'no-store' });
+    const url = forceRefresh
+      ? '/api/android/apk-status?refresh=1'
+      : '/api/android/apk-status';
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
       return {
         apkReady: false,
@@ -1189,7 +1285,9 @@ export async function fetchLatestGitHubApkRelease(): Promise<GitHubApkReleaseInf
         commitSha: null,
         signingMode: 'unknown',
         releasePageUrl: null,
+        releasesPageUrl: null,
         publishedAt: null,
+        latestRunStatus: null
       };
     }
     const data = await res.json();
@@ -1209,7 +1307,10 @@ export async function fetchLatestGitHubApkRelease(): Promise<GitHubApkReleaseInf
           ? data.signingMode
           : 'unknown',
       releasePageUrl: typeof data?.releasePageUrl === 'string' ? data.releasePageUrl : null,
+      releasesPageUrl: typeof data?.releasesPageUrl === 'string' ? data.releasesPageUrl : null,
       publishedAt: typeof data?.publishedAt === 'string' ? data.publishedAt : null,
+      latestRunStatus:
+        typeof data?.latestRun?.status === 'string' ? data.latestRun.status : null
     };
     if (info.apkReady) {
       writeLocalJson(CACHE_KEY_LATEST_APK, info);
@@ -1229,7 +1330,9 @@ export async function fetchLatestGitHubApkRelease(): Promise<GitHubApkReleaseInf
       commitSha: null,
       signingMode: 'unknown',
       releasePageUrl: null,
+      releasesPageUrl: null,
       publishedAt: null,
+      latestRunStatus: null
     };
   }
 }

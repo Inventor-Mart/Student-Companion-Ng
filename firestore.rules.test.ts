@@ -408,3 +408,19 @@ test('Dirty Dozen #12: Blueprint parity — every collection declared in firebas
     );
   }
 });
+
+test('Dirty Dozen #13: Public tutor catalog isolates PII and restricts writes to tutor owner or admin', () => {
+  const pubBlock = extractMatchBlock(rulesSource, 'match /public_tutors/{tutorId}');
+  const pubList = normalizeRulesText(extractAllowStatement(pubBlock, ['list']));
+  const pubCreate = normalizeRulesText(extractAllowStatement(pubBlock, ['create']));
+  const pubUpdate = normalizeRulesText(extractAllowStatement(pubBlock, ['update']));
+  assert.ok(pubList.includes("resource.data.status == 'active'"), 'public_tutors list must filter to active listings for non-admins');
+  assert.ok(pubCreate.includes('isOwner(tutorId)') && pubCreate.includes('isValidPublicTutorListing(incoming())'));
+  assert.ok(pubUpdate.includes('incoming().id == existing().id') && pubUpdate.includes('isValidPublicTutorListing(incoming())'));
+
+  const helperFn = normalizeRulesText(extractHelperFn(rulesSource, 'isValidPublicTutorListing'));
+  for (const piiField of ["'email'", "'phone'", "'nin'", "'address'", "'landmark'"]) {
+    assert.ok(!helperFn.includes(piiField), `isValidPublicTutorListing must NOT permit PII field ${piiField}`);
+  }
+});
+

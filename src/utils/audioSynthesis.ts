@@ -1,14 +1,26 @@
 // Web Audio API Synthesizer for tactile game feedback without external audio assets
 
 let audioCtx: AudioContext | null = null;
-let isSoundMuted = false;
+const SOUND_MUTE_STORAGE_KEY = 'sc_sound_muted';
+let isSoundMuted = (() => {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SOUND_MUTE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
 
 export const getSoundMuted = (): boolean => isSoundMuted;
 export const setSoundMuted = (muted: boolean) => {
   isSoundMuted = muted;
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SOUND_MUTE_STORAGE_KEY, muted ? '1' : '0');
+    }
+  } catch {}
 };
 export const toggleSoundMuted = (): boolean => {
-  isSoundMuted = !isSoundMuted;
+  setSoundMuted(!isSoundMuted);
   return isSoundMuted;
 };
 
@@ -592,6 +604,51 @@ export const playSound = {
         overtone.start(now + delay);
         overtone.stop(now + delay + duration);
       });
+    } catch {}
+  },
+
+  noteOpen: () => {
+    triggerHaptic('light');
+    if (isSoundMuted) return;
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [587.33, 783.99, 987.77]; // D5 -> G5 -> B5 airy chime
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.055);
+        gain.gain.setValueAtTime(0.0001, now + i * 0.055);
+        gain.gain.linearRampToValueAtTime(0.08, now + i * 0.055 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + i * 0.055 + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.055);
+        osc.stop(now + i * 0.055 + 0.25);
+      });
+    } catch {}
+  },
+
+  lockNudge: () => {
+    triggerHaptic('tick');
+    if (isSoundMuted) return;
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.09);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
     } catch {}
   }
 };

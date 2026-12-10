@@ -102,7 +102,13 @@ import {
   getStoredForumMessages,
   saveStoredForumMessages
 } from '../../data/forumData';
-import { clearGoogleAuthReturnTarget, peekGoogleAuthReturnTarget, getFirebaseAuthHeaders } from '../../lib/firebase';
+import {
+  clearGoogleAuthReturnTarget,
+  peekGoogleAuthReturnTarget,
+  getFirebaseAuthHeaders,
+  FIREBASE_AUTH_CONSOLE_URL,
+  CANONICAL_CUSTOM_DOMAINS
+} from '../../lib/firebase';
 
 export const SuperAdminPortal: React.FC = () => {
   const {
@@ -123,7 +129,9 @@ export const SuperAdminPortal: React.FC = () => {
     directorySyncStats,
     syncUserDirectoryFromCloud,
     loginWithGoogle,
-    tutorBookings
+    tutorBookings,
+    registeredTutors,
+    refreshPublicTutors
   } = useApp();
 
   const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards'>(() => {
@@ -192,6 +200,22 @@ export const SuperAdminPortal: React.FC = () => {
   const [isPullingGit, setIsPullingGit] = useState<boolean>(false);
   const [isPushingGit, setIsPushingGit] = useState<boolean>(false);
   const [gitSyncFeedback, setGitSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [domainCheckStatus, setDomainCheckStatus] = useState<{
+    loading: boolean;
+    reachable: boolean;
+    isOriginCorsAllowed: boolean;
+    publicTutorCount: number;
+    backendUrl?: string;
+    dnsRecords?: Array<{ type: string; host: string; value: string; note: string }>;
+    firebaseAuthorizedDomains?: string[];
+    checkedAt?: string;
+    error?: string;
+  }>({
+    loading: false,
+    reachable: false,
+    isOriginCorsAllowed: true,
+    publicTutorCount: 0
+  });
 
   const authorizedAdminEmail = currentUserProfile?.email || (isSuperAdmin ? 'martorefe@gmail.com' : '');
 
@@ -621,10 +645,51 @@ export const SuperAdminPortal: React.FC = () => {
     }
   }, [buildAdminHeaders]);
 
+  const checkCustomDomainReadiness = React.useCallback(async () => {
+    setDomainCheckStatus((prev) => ({ ...prev, loading: true, error: undefined }));
+    try {
+      const [res, refreshedTutors] = await Promise.all([
+        fetch('/api/system/domain-check', { cache: 'no-store' }),
+        refreshPublicTutors().catch(() => [])
+      ]);
+      const { data } = await safeParseApiJson(res);
+      if (res.ok && data?.success) {
+        setDomainCheckStatus({
+          loading: false,
+          reachable: true,
+          isOriginCorsAllowed: Boolean(data.isOriginCorsAllowed ?? true),
+          publicTutorCount: Math.max(Number(data.publicTutorCount || 0), refreshedTutors.length),
+          backendUrl: data.backendUrl,
+          dnsRecords: Array.isArray(data.dnsRecords) ? data.dnsRecords : undefined,
+          firebaseAuthorizedDomains: Array.isArray(data.firebaseAuthorizedDomains)
+            ? data.firebaseAuthorizedDomains
+            : undefined,
+          checkedAt: data.checkedAt
+        });
+      } else {
+        setDomainCheckStatus((prev) => ({
+          ...prev,
+          loading: false,
+          reachable: false,
+          publicTutorCount: refreshedTutors.length,
+          error: data?.error || `Domain probe returned HTTP ${res.status}.`
+        }));
+      }
+    } catch (err: any) {
+      setDomainCheckStatus((prev) => ({
+        ...prev,
+        loading: false,
+        reachable: false,
+        error: err?.message || 'Unable to verify backend CORS & custom domain status.'
+      }));
+    }
+  }, [refreshPublicTutors]);
+
   React.useEffect(() => {
     void fetchApkCloudStatus();
     void fetchIntegrationsStatus();
-  }, [fetchApkCloudStatus, fetchIntegrationsStatus]);
+    void checkCustomDomainReadiness();
+  }, [fetchApkCloudStatus, fetchIntegrationsStatus, checkCustomDomainReadiness]);
 
   const handleSendAdminTestEmail = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -2442,6 +2507,133 @@ export const SuperAdminPortal: React.FC = () => {
                         </div>
                       );
                     })()}
+
+                    {/* Custom Domain DNS & Firebase Authorized Domains Readiness Checklist */}
+                    <div className="border-t border-slate-800 pt-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <Globe className="w-3.5 h-3.5 text-[#84E000] shrink-0" />
+                            <span>Custom Domain Readiness ({CANONICAL_CUSTOM_DOMAINS.join(' & ')})</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            Verifies live CORS routing, public Tutor Marketplace sync, Netlify DNS, and Firebase Sign-In domains.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void checkCustomDomainReadiness()}
+                          disabled={domainCheckStatus.loading}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-sky-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${domainCheckStatus.loading ? 'animate-spin' : ''}`} />
+                          <span>{domainCheckStatus.loading ? 'Checking…' : 'Verify Domain & Tutors'}</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5">
+                          <div className="text-[10px] text-slate-400">Active Host</div>
+                          <div className="text-xs font-mono font-bold text-white truncate mt-0.5">
+                            {typeof window !== 'undefined' ? window.location.hostname : 'studentcompanion.com.ng'}
+                          </div>
+                          <div className={`text-[10px] font-semibold mt-1 ${domainCheckStatus.reachable && domainCheckStatus.isOriginCorsAllowed ? 'text-[#84E000]' : 'text-amber-300'}`}>
+                            {domainCheckStatus.reachable
+                              ? domainCheckStatus.isOriginCorsAllowed
+                                ? 'API & CORS Ready'
+                                : 'Origin Blocked by CORS'
+                              : domainCheckStatus.error || 'Probing Render API…'}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5">
+                          <div className="text-[10px] text-slate-400">Public Tutor Marketplace</div>
+                          <div className="text-xs font-bold text-white mt-0.5 tabular-nums">
+                            {Math.max(registeredTutors.length, domainCheckStatus.publicTutorCount)} Educator(s) Live
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-1">
+                            {Math.max(registeredTutors.length, domainCheckStatus.publicTutorCount) > 0
+                              ? 'Synced to public_tutors + API'
+                              : 'Sync directory below to backfill'}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 flex flex-col justify-between">
+                          <div>
+                            <div className="text-[10px] text-slate-400">Firebase Auth Allowlist</div>
+                            <div className="text-[11px] text-amber-200 font-semibold mt-0.5">
+                              Add apex &amp; www in Console
+                            </div>
+                          </div>
+                          <a
+                            href={FIREBASE_AUTH_CONSOLE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 text-[11px] font-bold text-sky-300 hover:text-sky-200 inline-flex items-center gap-1"
+                          >
+                            <span>Open Firebase Settings</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-2.5 space-y-1.5">
+                          <div className="text-[11px] font-bold text-slate-200">
+                            1. Registrar DNS Records (for Netlify)
+                          </div>
+                          {(domainCheckStatus.dnsRecords || [
+                            { type: 'A', host: '@', value: '75.2.60.5', note: 'Apex domain to Netlify LB' },
+                            { type: 'CNAME', host: 'www', value: 'studentcompanionng.netlify.app', note: 'www subdomain' }
+                          ]).map((rec) => (
+                            <button
+                              key={`${rec.type}-${rec.host}`}
+                              type="button"
+                              onClick={() => handleCopySecretKey(rec.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-mono text-white truncate">
+                                  {rec.type} · {rec.host} → <span className="text-[#84E000]">{rec.value}</span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 truncate">{rec.note}</div>
+                              </div>
+                              {copiedSecretKey === rec.value ? (
+                                <Check className="w-3.5 h-3.5 text-[#84E000] shrink-0" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-2.5 space-y-1.5">
+                          <div className="text-[11px] font-bold text-slate-200">
+                            2. Required Firebase Authorized Domains
+                          </div>
+                          {(domainCheckStatus.firebaseAuthorizedDomains || [
+                            'studentcompanion.com.ng',
+                            'www.studentcompanion.com.ng',
+                            'studentcompanionng.netlify.app',
+                            'student-companion-api-b373.onrender.com'
+                          ]).map((dom) => (
+                            <button
+                              key={dom}
+                              type="button"
+                              onClick={() => handleCopySecretKey(dom)}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="text-[11px] font-mono text-slate-200 truncate">{dom}</span>
+                              {copiedSecretKey === dom ? (
+                                <Check className="w-3.5 h-3.5 text-[#84E000] shrink-0" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

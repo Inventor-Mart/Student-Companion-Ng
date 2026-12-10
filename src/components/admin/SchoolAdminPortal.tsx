@@ -313,7 +313,7 @@ export const SchoolAdminPortal: React.FC = () => {
   const handleWhatsAppShare = () => {
     playSound.tileTap();
     const text = encodeURIComponent(
-      `📚 Official ${selectedSchool} Portal Access\n\nDear Students & Parents,\nPlease link your Student Companion account with our official institutional code: *${adminSchoolCode}*\n\nOnce linked, you will receive our WAEC/NECO lesson notes, homework assignments, term projects, and past question CBT practice drills.\n\nSign up or enter code in profile at: https://studentcompanion.ng`
+      `📚 Official ${selectedSchool} Portal Access\n\nDear Students & Parents,\nPlease link your Student Companion account with our official institutional code: *${adminSchoolCode}*\n\nOnce linked, you will receive our WAEC/NECO lesson notes, homework assignments, term projects, and past question CBT practice drills.\n\nSign up or enter code in profile at: https://studentcompanion.com.ng`
     );
     const link = document.createElement('a');
     link.href = `https://api.whatsapp.com/send?text=${text}`;

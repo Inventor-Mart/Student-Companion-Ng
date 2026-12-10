@@ -81,9 +81,16 @@ function postMessageToSwWithTimeout(
   });
 }
 
-function performCacheBustedReload(): void {
+function performCacheBustedReload(preserveCleanUrl = false): void {
   if (typeof window === 'undefined') return;
   try {
+    const isStandalonePwa =
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      (window.navigator as unknown as { standalone?: boolean })?.standalone === true;
+    if (preserveCleanUrl || isStandalonePwa) {
+      window.location.reload();
+      return;
+    }
     const url = new URL(window.location.href);
     url.searchParams.set('_refresh', String(Date.now()));
     window.location.replace(url.toString());
@@ -195,7 +202,7 @@ export function initPwaAutoUpdateLifecycle(isBundledAndroidApk: boolean): void {
     if (!canTriggerGuardedReload()) return;
     reloadingForUpdate = true;
     await purgeLegacyCachesOnly();
-    performCacheBustedReload();
+    performCacheBustedReload(true);
   };
 
   if ('serviceWorker' in navigator) {

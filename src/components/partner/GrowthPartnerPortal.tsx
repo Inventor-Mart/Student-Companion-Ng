@@ -1074,7 +1074,7 @@ export const GrowthPartnerPortal: React.FC = () => {
                     <input
                       type="text"
                       readOnly
-                      value={`https://studentcompanion.ng/signup?ref=${partner?.referralCode || 'GP-PENDING'}`}
+                      value={`https://studentcompanion.com.ng/signup?ref=${partner?.referralCode || 'GP-PENDING'}`}
                       className="flex-1 px-3 py-2 text-xs rounded-xl bg-[#14203D] border border-slate-700 text-white font-mono focus:outline-none select-all"
                     />
                     <button
@@ -1110,7 +1110,7 @@ export const GrowthPartnerPortal: React.FC = () => {
                       Instantly broadcast this approved promotional copy to your PTA groups, schools, and tutoring hubs.
                     </p>
                     <div className="mt-2.5 p-2.5 rounded-xl bg-[#14203D] border border-slate-700/80 text-[11px] text-slate-200 leading-relaxed">
-                      &quot;Master WAEC, JAMB &amp; Junior BECE exams with Nigeria&apos;s #1 Student Companion! Register with my official partner code *{partner?.referralCode || 'GP-PENDING'}* for instant access: https://studentcompanion.ng/signup?ref={partner?.referralCode || 'GP-PENDING'}&quot;
+                      &quot;Master WAEC, JAMB &amp; Junior BECE exams with Nigeria&apos;s #1 Student Companion! Register with my official partner code *{partner?.referralCode || 'GP-PENDING'}* for instant access: https://studentcompanion.com.ng/signup?ref={partner?.referralCode || 'GP-PENDING'}&quot;
                     </div>
                   </div>
 
@@ -1312,7 +1312,7 @@ export const GrowthPartnerPortal: React.FC = () => {
                       <div className="font-mono text-xs text-slate-200 truncate mt-0.5">
                         {typeof window !== 'undefined'
                           ? `${window.location.origin}/?ref=${partner?.referralCode}`
-                          : 'studentcompanion.ng/?ref=...'}
+                          : 'studentcompanion.com.ng/?ref=...'}
                       </div>
                     </div>
                     <button

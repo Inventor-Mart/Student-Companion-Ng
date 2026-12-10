@@ -24,7 +24,9 @@ import {
   Scale,
   Trash2,
   Lock,
-  AlertTriangle
+  AlertTriangle,
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import { ReportSecurityModal } from '../security/ReportSecurityModal';
 import { LegalAgreementModal } from '../common/LegalAgreementModal';
@@ -35,6 +37,14 @@ import {
   warmOfflineAppCache,
   OfflineCacheSummary
 } from '../../services/offlineSyncService';
+import {
+  fetchLatestGitHubApkRelease,
+  getApkDownloadHref,
+  getCachedLatestApkRelease,
+  getNativeInstalledApkInfo,
+  GitHubApkReleaseInfo,
+  isNewerApkReleaseAvailable
+} from '../../services/otaService';
 import { forceClearAppCacheAndReload } from '../../utils/pwaCacheRefresh';
 
 interface InAppControlsDrawerProps {
@@ -83,13 +93,35 @@ export const InAppControlsDrawer: React.FC<InAppControlsDrawerProps> = ({
   const [isWarmingCache, setIsWarmingCache] = React.useState(false);
   const [isForceRefreshing, setIsForceRefreshing] = React.useState(false);
   const [avatarStatus, setAvatarStatus] = React.useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [apkRelease, setApkRelease] = React.useState<GitHubApkReleaseInfo | null>(() =>
+    getCachedLatestApkRelease()
+  );
+  const [isCheckingApk, setIsCheckingApk] = React.useState(false);
+
+  const nativeApkInfo = React.useMemo(() => getNativeInstalledApkInfo(), []);
 
   React.useEffect(() => {
     if (!isOpen) return;
     getOfflineCacheSummary()
       .then(setCacheSummary)
       .catch(() => {});
-  }, [isOpen]);
+    if (browserOnline) {
+      fetchLatestGitHubApkRelease()
+        .then(setApkRelease)
+        .catch(() => {});
+    }
+  }, [isOpen, browserOnline]);
+
+  const handleCheckApkUpdates = async () => {
+    if (isCheckingApk) return;
+    setIsCheckingApk(true);
+    try {
+      const latest = await fetchLatestGitHubApkRelease(true);
+      setApkRelease(latest);
+    } finally {
+      setIsCheckingApk(false);
+    }
+  };
 
   const handleWarmOfflineCache = async () => {
     if (isWarmingCache) return;
@@ -435,6 +467,100 @@ export const InAppControlsDrawer: React.FC<InAppControlsDrawerProps> = ({
               </span>
               <div className="space-y-2">
                 <PWAInstallButton variant="drawer" />
+
+                {/* Full Android APK Download & Update Card (Public for All Users) */}
+                {(() => {
+                  const apkHref = getApkDownloadHref(apkRelease);
+                  const apkUpdateAvailable =
+                    nativeApkInfo.isAndroidApk &&
+                    isNewerApkReleaseAvailable(nativeApkInfo, apkRelease);
+                  const apkSizeLabel =
+                    apkRelease?.apkSizeBytes && apkRelease.apkSizeBytes > 0
+                      ? `${(apkRelease.apkSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                      : null;
+
+                  return (
+                    <div className="p-3 rounded-xl border border-[#1C2F4D] bg-[#101C31] space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-[#84E000]/15 text-[#84E000] flex items-center justify-center shrink-0">
+                            <Smartphone className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="font-semibold text-white block truncate">
+                              {nativeApkInfo.isAndroidApk
+                                ? apkUpdateAvailable
+                                  ? 'Android APK Update Ready'
+                                  : 'Android APK Version'
+                                : 'Full Android App (APK)'}
+                            </span>
+                            <span className="text-[11px] text-slate-400 font-mono tabular-nums block truncate">
+                              {nativeApkInfo.isAndroidApk
+                                ? `Installed v${nativeApkInfo.versionName}${
+                                    apkRelease?.versionName ? ` · Latest v${apkRelease.versionName}` : ''
+                                  }`
+                                : apkRelease?.apkReady
+                                ? `v${apkRelease.versionName || '2.4.0'}${apkSizeLabel ? ` · ${apkSizeLabel}` : ''} · Offline`
+                                : isCheckingApk
+                                ? 'Checking latest Android release...'
+                                : 'Android 6.0+ offline installer'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleCheckApkUpdates()}
+                          disabled={isCheckingApk || !browserOnline}
+                          className="min-h-[34px] min-w-[34px] px-2 rounded-lg bg-[#15253F] hover:bg-[#1D3254] disabled:opacity-50 border border-[#223B63] text-slate-300 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                          title="Check for latest Android APK version"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isCheckingApk ? 'animate-spin text-[#84E000]' : ''}`} />
+                          <span className="hidden sm:inline">Check</span>
+                        </button>
+                      </div>
+
+                      {apkHref ? (
+                        <a
+                          href={apkHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download={apkRelease?.apkFileName || 'StudentCompanion-offline-android6plus.apk'}
+                          className={`w-full min-h-[40px] px-3 py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                            nativeApkInfo.isAndroidApk && !apkUpdateAvailable
+                              ? 'bg-[#15253F] hover:bg-[#1D3254] text-[#84E000] border border-[#223B63]'
+                              : 'bg-[#84E000] hover:bg-[#75c900] text-slate-950'
+                          }`}
+                        >
+                          <Download className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {nativeApkInfo.isAndroidApk
+                              ? apkUpdateAvailable
+                                ? `Update APK to v${apkRelease?.versionName || 'Latest'}`
+                                : `Re-download APK (v${apkRelease?.versionName || nativeApkInfo.versionName})`
+                              : `Download Full APK${apkRelease?.versionName ? ` (v${apkRelease.versionName})` : ''}`}
+                          </span>
+                        </a>
+                      ) : apkRelease?.releasesPageUrl ? (
+                        <a
+                          href={apkRelease.releasesPageUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#15253F] hover:bg-[#1D3254] border border-[#223B63] text-[#84E000] text-[11px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          <span>View Android APK Releases</span>
+                        </a>
+                      ) : (
+                        <p className="text-[11px] text-slate-400">
+                          {apkRelease?.latestRunStatus === 'in_progress' || apkRelease?.latestRunStatus === 'queued'
+                            ? 'Latest APK is building now — tap Check again in 2 minutes.'
+                            : 'Tap Check while online to fetch the latest signed Android APK.'}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Offline Cache & Queued Progress Sync Card */}
                 <div className="p-3 rounded-xl border border-[#1C2F4D] bg-[#101C31] space-y-2.5">

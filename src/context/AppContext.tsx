@@ -9,7 +9,10 @@ import {
   updateDoc,
   deleteDoc,
   getDoc,
-  getDocs
+  getDocs,
+  query,
+  where,
+  limit
 } from 'firebase/firestore';
 import {
   UserRole,
@@ -163,6 +166,12 @@ import {
   repairAnyTutorRecord
 } from '../utils/nigerianSubjects';
 import { assignTutorAppropriateZone } from '../utils/beninZoneMatcher';
+import {
+  buildPublicTutorListing,
+  isEligiblePublicTutorRecord,
+  publicListingToTutor,
+  type PublicTutorListing
+} from '../utils/publicTutorProjection';
 import {
   auth,
   db,
@@ -446,6 +455,7 @@ interface AppContextType {
 
   // Tutoring & Bookings
   registeredTutors: Tutor[];
+  refreshPublicTutors: () => Promise<Tutor[]>;
   tutorBookings: TutorBooking[];
   createTutorBooking: (
     params: Omit<
@@ -1599,6 +1609,124 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     lastSyncedAt?: string;
     firestoreAdminReady: boolean;
   } | null>(null);
+
+  // Public Zero-PII Tutor Marketplace Catalog (hydrated from /api/tutors/public + Firestore public_tutors)
+  const [publicTutors, setPublicTutors] = useState<Tutor[]>(() => {
+    const saved = safeGetItem('sc_public_tutors');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((t: any) => t && t.id && !isPurgedRecord(t));
+        }
+      } catch {}
+    }
+    return [];
+  });
+
+  const refreshPublicTutors = useCallback(async (): Promise<Tutor[]> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return publicTutors;
+    }
+
+    const mergedById = new Map<string, Tutor>();
+
+    const [apiResult, fsResult] = await Promise.allSettled([
+      (async () => {
+        const res = await fetch('/api/tutors/public', { cache: 'no-store' });
+        if (!res.ok) return [] as Tutor[];
+        const data = await res.json().catch(() => ({}));
+        const rows = Array.isArray(data?.tutors) ? data.tutors : [];
+        return rows
+          .filter((r: any) => r && r.id && !isPurgedRecord(r))
+          .map((r: PublicTutorListing) => publicListingToTutor(r));
+      })(),
+      (async () => {
+        const q = query(
+          collection(db, 'public_tutors'),
+          where('status', '==', 'active'),
+          limit(100)
+        );
+        const snap = await getDocs(q);
+        const out: Tutor[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as PublicTutorListing;
+          const id = String(data?.id || docSnap.id || '').trim();
+          if (!id || isPurgedRecord({ id, fullName: data?.name })) return;
+          out.push(publicListingToTutor({ ...data, id }));
+        });
+        return out;
+      })()
+    ]);
+
+    if (fsResult.status === 'fulfilled') {
+      for (const t of fsResult.value) {
+        mergedById.set(t.id, t);
+      }
+    }
+    if (apiResult.status === 'fulfilled') {
+      for (const t of apiResult.value) {
+        const prev = mergedById.get(t.id);
+        mergedById.set(t.id, prev ? { ...prev, ...t } : t);
+      }
+    }
+
+    const finalList = Array.from(mergedById.values());
+    if (finalList.length > 0 || (apiResult.status === 'fulfilled' && fsResult.status === 'fulfilled')) {
+      setPublicTutors(finalList);
+      safeSetItem('sc_public_tutors', JSON.stringify(finalList));
+    }
+    return finalList;
+  }, [publicTutors]);
+
+  const syncPublicTutorListingToFirestore = useCallback(
+    async (profile: RegisteredUserProfile, options?: { deleted?: boolean }) => {
+      if (!profile?.id) return;
+      const cleanId = String(profile.id).trim();
+      const shouldRemove =
+        Boolean(options?.deleted) ||
+        profile.role !== 'tutor' ||
+        profile.accountStatus === 'deleted' ||
+        profile.accountStatus === 'suspended';
+
+      if (shouldRemove) {
+        setPublicTutors((prev) => {
+          const next = prev.filter((t) => t.id !== cleanId);
+          safeSetItem('sc_public_tutors', JSON.stringify(next));
+          return next;
+        });
+        if (
+          !isOffline &&
+          auth.currentUser &&
+          (auth.currentUser.uid === cleanId || isSuperAdminEmail(auth.currentUser.email))
+        ) {
+          await deleteDoc(doc(db, 'public_tutors', cleanId)).catch(() => {});
+        }
+        return;
+      }
+
+      const listing = buildPublicTutorListing(profile);
+      if (!listing) return;
+      const tutorObj = publicListingToTutor(listing);
+      setPublicTutors((prev) => {
+        const next = [tutorObj, ...prev.filter((t) => t.id !== tutorObj.id)];
+        safeSetItem('sc_public_tutors', JSON.stringify(next));
+        return next;
+      });
+      if (
+        !isOffline &&
+        auth.currentUser &&
+        (auth.currentUser.uid === cleanId || isSuperAdminEmail(auth.currentUser.email))
+      ) {
+        try {
+          await setDoc(doc(db, 'public_tutors', listing.id), listing);
+        } catch (err) {
+          console.warn('Could not sync public_tutors catalog doc:', err);
+        }
+      }
+    },
+    [isOffline]
+  );
 
   // User Impersonation State
   const [impersonatedUser, setImpersonatedUser] = useState<RegisteredUserProfile | null>(null);
@@ -2876,14 +3004,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Mirror Google account into shared backend User Directory immediately
+    const authHeaders = await getFirebaseAuthHeaders().catch(() => ({}));
     void fetch('/api/users/sync-profile', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...authHeaders,
         ...getSecurityHeaders({ userId: profile.id, userEmail: profile.email })
       },
       body: JSON.stringify({ profile: { ...profile, directorySource: 'firestore' } })
     }).catch(() => {});
+    if (profile.role === 'tutor') {
+      void syncPublicTutorListingToFirestore(profile);
+    }
 
     setAllRegisteredUsers(prev => {
       const next = mergeUserProfileArrays([[profile], prev]);
@@ -6050,69 +6183,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     submitChampionshipStageResult(1, Math.round((score / 100) * totalQuestions), totalQuestions, timeSpentSeconds);
   };
 
+  // Hydrate public Tutor Marketplace on startup and whenever auth status settles online
+  useEffect(() => {
+    if (isOffline) return;
+    void refreshPublicTutors();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOffline, currentUser?.uid]);
+
   const registeredTutors: Tutor[] = React.useMemo(() => {
-    return allRegisteredUsers
-      .filter(
-        u =>
-          u.role === 'tutor' &&
-          !isPurgedRecord(u) &&
-          u.accountStatus !== 'deleted' &&
-          u.accountStatus !== 'suspended'
-      )
-      .map(u => {
-        const td = assignTutorAppropriateZone(u.tutorData);
-        const fallbackDegree = formatPrimaryDegreeSummary({
-          highestEducation: td?.highestEducation,
-          qualification: td?.qualification,
-          courseOfStudy: td?.courseOfStudy,
-          institution: td?.institution
+    const byId = new Map<string, Tutor>();
+    const blockedTutorIds = new Set<string>();
+
+    for (const u of allRegisteredUsers) {
+      if (!u || !u.id) continue;
+      if (isPurgedRecord(u) || u.accountStatus === 'deleted' || u.accountStatus === 'suspended') {
+        blockedTutorIds.add(u.id);
+        continue;
+      }
+      if (u.role !== 'tutor') {
+        blockedTutorIds.add(u.id);
+        continue;
+      }
+      const completedCount = tutorBookings.filter(
+        b => b.tutorId === u.id && b.status === 'completed'
+      ).length;
+      const listing = buildPublicTutorListing(u, { completedLessonsCount: completedCount });
+      if (listing && listing.status === 'active') {
+        const tutorItem = publicListingToTutor(listing);
+        if (u.tutorData?.address) tutorItem.address = u.tutorData.address;
+        if (u.tutorData?.landmark) tutorItem.landmark = u.tutorData.landmark;
+        byId.set(tutorItem.id, tutorItem);
+      }
+    }
+
+    for (const pt of publicTutors) {
+      if (!pt || !pt.id || blockedTutorIds.has(pt.id) || isPurgedRecord({ id: pt.id, fullName: pt.name })) {
+        continue;
+      }
+      const existing = byId.get(pt.id);
+      if (!existing) {
+        byId.set(pt.id, pt);
+      } else {
+        byId.set(pt.id, {
+          ...pt,
+          ...existing,
+          avatarUrl: existing.avatarUrl || pt.avatarUrl || '',
         });
-        return {
-          id: u.id,
-          name: u.fullName,
-          tagline: td?.tagline || `${td?.subjectSpecialization || 'Secondary'} Specialist`,
-          subjects:
-            td?.proficientSubjects && td.proficientSubjects.length > 0
-              ? td.proficientSubjects
-              : [td?.subjectSpecialization || 'General Subjects'],
-          rating: 5.0,
-          reviewCount: 0,
-          hourlyRateNaira: td?.hourlyRate || 3500,
-          location: formatTutorLocation(td?.city, td?.state),
-          state: td?.state || 'Lagos',
-          isNinVerified: Boolean(td?.nin || td?.verification?.isVerified),
-          education:
-            td?.qualification && !/^other$/i.test(td.qualification)
-              ? td.qualification
-              : `${td?.highestEducation || 'B.Sc.'}${td?.institution ? ` (${td.institution})` : ''}`,
-          avatarUrl: u.avatarUrl || '',
-          bio:
-            td?.bio ||
-            'Registered Nigerian educator offering verified online whiteboard and home lessons.',
-          availableDays: ['Mondays', 'Wednesdays', 'Saturdays'],
-          lat: typeof td?.lat === 'number' ? td.lat : 6.3350,
-          lng: typeof td?.lng === 'number' ? td.lng : 5.6037,
-          zoneId: td?.zoneId,
-          zoneName: td?.zoneName,
-          corridor: td?.corridor,
-          address: td?.address,
-          landmark: td?.landmark,
-          experienceYears:
-            td?.experienceYearsRange === '5+ years'
-              ? 6
-              : td?.experienceYearsRange === '3-5 years'
-              ? 4
-              : 2,
-          degrees: td?.degrees && td.degrees.length > 0 ? td.degrees : [fallbackDegree],
-          certifications: td?.certifications || [],
-          examSpecializations: td?.examSpecializations || [],
-          curriculumHighlights: td?.curriculumHighlights || [],
-          totalLessonsDelivered: tutorBookings.filter(b => b.tutorId === u.id && b.status === 'completed').length,
-          completionRate: 100,
-          timetable: td?.timetable || []
-        };
-      });
-  }, [allRegisteredUsers, tutorBookings]);
+      }
+    }
+
+    return Array.from(byId.values());
+  }, [allRegisteredUsers, publicTutors, tutorBookings]);
 
   const createTutorBooking = (
     params: Omit<
@@ -6631,17 +6752,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       profileSnapshot: RegisteredUserProfile,
       endpoint: '/api/users/register' | '/api/users/sync-profile' = '/api/users/sync-profile'
     ) => {
-      void fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getSecurityHeaders({
-            userId: profileSnapshot.id,
-            userEmail: profileSnapshot.email || undefined
+      void getFirebaseAuthHeaders()
+        .catch(() => ({}))
+        .then((authHeaders) =>
+          fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...authHeaders,
+              ...getSecurityHeaders({
+                userId: profileSnapshot.id,
+                userEmail: profileSnapshot.email || undefined
+              })
+            },
+            body: JSON.stringify({ profile: profileSnapshot })
           })
-        },
-        body: JSON.stringify({ profile: profileSnapshot })
-      })
+        )
         .then(r => r.json().catch(() => ({})))
         .then(data => {
           if (typeof data?.sessionToken === 'string') {
@@ -7168,6 +7294,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDoc(doc(db, 'users', newId), createPayload).catch((err) => {
         console.warn('Could not persist registered user doc to Firestore:', err);
       });
+    }
+    if (newProfile.role === 'tutor') {
+      void syncPublicTutorListingToFirestore(newProfile);
     }
 
     setTargetSignUpRole(null);
@@ -8668,8 +8797,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await Promise.allSettled([
         deleteDoc(doc(db, 'users', firestoreUid)),
         deleteDoc(doc(db, 'students', firestoreUid)),
-        deleteDoc(doc(db, 'wallets', firestoreUid))
+        deleteDoc(doc(db, 'wallets', firestoreUid)),
+        deleteDoc(doc(db, 'public_tutors', firestoreUid))
       ]);
+    }
+    if (firestoreUid) {
+      setPublicTutors((prev) => {
+        const next = prev.filter((t) => t.id !== firestoreUid);
+        safeSetItem('sc_public_tutors', JSON.stringify(next));
+        return next;
+      });
     }
 
     // 3. Remove Firebase Auth account so the email can register fresh cleanly
@@ -9745,6 +9882,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAllRegisteredUsers(mergedAll);
     safeSetItem('sc_all_users', JSON.stringify(mergedAll));
 
+    // Backfill public_tutors catalog with all verified active tutors so guests and custom domains see them immediately
+    const activeTutorProfiles = mergedAll.filter((u) => isEligiblePublicTutorRecord(u));
+    if (activeTutorProfiles.length > 0) {
+      const listings = activeTutorProfiles
+        .map((t) => buildPublicTutorListing(t))
+        .filter((l): l is PublicTutorListing => Boolean(l));
+      const mappedTutors = listings.map((l) => publicListingToTutor(l));
+      setPublicTutors((prev) => {
+        const byId = new Map<string, Tutor>();
+        for (const p of prev) byId.set(p.id, p);
+        for (const t of mappedTutors) byId.set(t.id, t);
+        const mergedList = Array.from(byId.values());
+        safeSetItem('sc_public_tutors', JSON.stringify(mergedList));
+        return mergedList;
+      });
+      if (firestoreAdminReady) {
+        for (const listing of listings.slice(0, 50)) {
+          void setDoc(doc(db, 'public_tutors', listing.id), listing).catch(() => {});
+        }
+      }
+    }
+
     const recoveredTotal = mergedAll.filter(
       u => u.directorySource === 'recovered' || backendRecoveredCount > 0 && Boolean(u.recoveredFrom)
     ).length;
@@ -9859,6 +10018,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    if (existingRecord) {
+      const updatedSnapshot: RegisteredUserProfile = { ...existingRecord, ...updates };
+      if (updatedSnapshot.role === 'tutor') {
+        void syncPublicTutorListingToFirestore(updatedSnapshot);
+      } else if (existingRecord.role === 'tutor') {
+        void syncPublicTutorListingToFirestore(updatedSnapshot, { deleted: true });
+      }
+    }
+
     if (isSuperAdmin) {
       const adminEmail = currentUserProfile?.email || currentUser?.email || SUPER_ADMIN_EMAIL;
       const authHeaders = await getFirebaseAuthHeaders().catch(() => ({}));
@@ -9877,10 +10045,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         })
       }).catch(() => {});
     } else if (existingRecord) {
+      const authHeaders = await getFirebaseAuthHeaders().catch(() => ({}));
       void fetch('/api/users/sync-profile', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...authHeaders,
           ...getSecurityHeaders({ userId, userEmail: existingRecord.email })
         },
         body: JSON.stringify({ profile: { ...existingRecord, ...updates } })
@@ -9992,7 +10162,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, { merge: true }).catch(() => {});
       deleteDoc(doc(db, 'students', docId)).catch(() => {});
       deleteDoc(doc(db, 'wallets', docId)).catch(() => {});
+      deleteDoc(doc(db, 'public_tutors', docId)).catch(() => {});
     }
+    setPublicTutors((prev) => {
+      const next = prev.filter((t) => t.id !== resolvedId);
+      safeSetItem('sc_public_tutors', JSON.stringify(next));
+      return next;
+    });
 
     const authHeaders = await getFirebaseAuthHeaders().catch(() => ({}));
     void fetch('/api/admin/users/update', {
@@ -11302,6 +11478,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rejectTutorBooking,
         tutorRespondToBooking,
         registeredTutors,
+        refreshPublicTutors,
         tutorBookings,
         createTutorBooking,
         acceptUserAgreement,

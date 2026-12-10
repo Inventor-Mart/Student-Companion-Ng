@@ -259,6 +259,10 @@ export const FIREBASE_PROJECT_ID = String((firebaseConfig as any).projectId || '
 export const FIREBASE_AUTH_CONSOLE_URL = FIREBASE_PROJECT_ID
   ? `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`
   : 'https://console.firebase.google.com';
+export const CANONICAL_CUSTOM_DOMAINS = [
+  'studentcompanion.com.ng',
+  'www.studentcompanion.com.ng',
+] as const;
 
 const DEFAULT_APK_WEB_AUTH_ORIGIN = 'https://studentcompanionng.netlify.app';
 const APK_AUTH_STATE_KEY = 'sc_apk_custom_tab_oauth_state';

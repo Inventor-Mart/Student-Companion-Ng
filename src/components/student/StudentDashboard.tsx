@@ -80,7 +80,9 @@ export const StudentDashboard: React.FC = () => {
     isFeatureEnabled,
     getPausedFeatureMessage,
     isSuperAdmin,
-    refreshOTAStatus
+    refreshOTAStatus,
+    isGuestSession,
+    openSaveProgressModal
   } = useApp();
 
   const [isLinkSchoolModalOpen, setIsLinkSchoolModalOpen] = useState(false);
@@ -130,13 +132,14 @@ export const StudentDashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (student.id && student.name && !student.studentLinkCode) {
+    if (!isGuestSession && student.id && student.name && !student.studentLinkCode) {
       void ensureStudentLinkCode();
     }
-  }, [student.id, student.name, student.studentLinkCode, ensureStudentLinkCode]);
+  }, [isGuestSession, student.id, student.name, student.studentLinkCode, ensureStudentLinkCode]);
 
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
-  const studentLinkCode = student.studentLinkCode || 'Generating...';
+  const needsTrialSaveForLinkCode = Boolean(isGuestSession && !student.studentLinkCode);
+  const studentLinkCode = student.studentLinkCode || (needsTrialSaveForLinkCode ? 'Save to Generate' : 'Generating...');
 
   const handleCopyLinkCode = () => {
     if (!student.studentLinkCode) return;
@@ -552,18 +555,33 @@ export const StudentDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="font-mono font-black text-xs tracking-wider text-[#84CC16] bg-[#0C1527] px-3 py-1 rounded-xl border border-[#84CC16]/40 shadow-inner select-all">
-              {studentLinkCode}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyLinkCode}
-              className="py-1 px-3 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] active:scale-95 text-slate-950 text-[10px] font-black flex items-center gap-1 transition-all cursor-pointer shadow-[0_0_10px_rgba(132,204,22,0.4)]"
-              title="Copy link code"
-            >
-              {isCopiedLinkCode ? <Check className="w-3 h-3 stroke-[3]" /> : <Copy className="w-3 h-3" />}
-              <span>{isCopiedLinkCode ? 'Copied' : 'Copy'}</span>
-            </button>
+            {needsTrialSaveForLinkCode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound.tileTap();
+                  openSaveProgressModal('Save your 7-day trial with Phone + 4-digit PIN to generate a permanent Parent Link Code.', 'student');
+                }}
+                className="py-1.5 px-3 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] active:scale-95 text-slate-950 text-[11px] font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_10px_rgba(132,204,22,0.4)] whitespace-nowrap"
+              >
+                <span>Save Trial for Link Code</span>
+              </button>
+            ) : (
+              <>
+                <span className="font-mono font-black text-xs tracking-wider text-[#84CC16] bg-[#0C1527] px-3 py-1 rounded-xl border border-[#84CC16]/40 shadow-inner select-all">
+                  {studentLinkCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyLinkCode}
+                  className="py-1 px-3 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] active:scale-95 text-slate-950 text-[10px] font-black flex items-center gap-1 transition-all cursor-pointer shadow-[0_0_10px_rgba(132,204,22,0.4)]"
+                  title="Copy link code"
+                >
+                  {isCopiedLinkCode ? <Check className="w-3 h-3 stroke-[3]" /> : <Copy className="w-3 h-3" />}
+                  <span>{isCopiedLinkCode ? 'Copied' : 'Copy'}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

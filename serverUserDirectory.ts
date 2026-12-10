@@ -7,7 +7,9 @@ import {
   type Firestore
 } from 'firebase/firestore/lite';
 import {
+  fsRestDeleteDoc,
   fsRestListDocs,
+  fsRestQueryEqual,
   fsRestSetDoc
 } from './serverFirestoreRest';
 import {
@@ -23,6 +25,11 @@ import {
   mergeTutorDataSafely,
   repairSpecificTutorRecord
 } from './src/utils/nigerianSubjects';
+import {
+  buildPublicTutorListing,
+  isEligiblePublicTutorRecord,
+  type PublicTutorListing
+} from './src/utils/publicTutorProjection';
 
 const OTP_SIGNING_SECRET =
   String(process.env.OTP_SIGNING_SECRET || process.env.ADMIN_SESSION_SECRET || '').trim() ||
@@ -160,6 +167,9 @@ export async function hydrateDirectoryUsersFromFirestore(idToken?: string | null
         ...repaired.user,
         directorySource: 'firestore',
       };
+      if (repaired.user.role === 'tutor') {
+        void syncPublicTutorToFirestore(repaired.user, idToken);
+      }
     }
   }
 }
@@ -170,7 +180,109 @@ export async function syncDirectoryUserToFirestore(
 ): Promise<boolean> {
   if (!idToken || !user?.id) return false;
   const payload = toFirestoreUserAccountPayload(user);
-  return fsRestSetDoc('users', user.id, payload, idToken, { merge: true });
+  const ok = await fsRestSetDoc('users', user.id, payload, idToken, { merge: true });
+  if (user.role === 'tutor') {
+    await syncPublicTutorToFirestore(user, idToken);
+  } else {
+    await deletePublicTutorFromFirestore(user.id, idToken);
+  }
+  return ok;
+}
+
+export async function syncPublicTutorToFirestore(
+  user: ServerRegisteredUser,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken || !user?.id) return false;
+  if (user.role !== 'tutor') {
+    return deletePublicTutorFromFirestore(user.id, idToken);
+  }
+  const listing = buildPublicTutorListing(user as any);
+  if (!listing) return false;
+  return fsRestSetDoc('public_tutors', listing.id, listing, idToken);
+}
+
+export async function deletePublicTutorFromFirestore(
+  tutorId: string,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken || !tutorId) return false;
+  return fsRestDeleteDoc('public_tutors', tutorId, idToken);
+}
+
+export async function getPublicTutorsSnapshot(
+  options?: { idToken?: string | null; ledgerBookings?: Array<{ tutorId?: string; status?: string }> }
+): Promise<{
+  tutors: PublicTutorListing[];
+  firestoreCount: number;
+  directoryCount: number;
+}> {
+  const byId = new Map<string, PublicTutorListing>();
+  const completedCountByTutor = new Map<string, number>();
+  for (const b of options?.ledgerBookings || []) {
+    if (b?.tutorId && b.status === 'completed') {
+      completedCountByTutor.set(b.tutorId, (completedCountByTutor.get(b.tutorId) || 0) + 1);
+    }
+  }
+
+  let firestoreCount = 0;
+  try {
+    const fsRows = await fsRestQueryEqual<PublicTutorListing>(
+      'public_tutors',
+      'status',
+      'active',
+      options?.idToken || null,
+      150
+    );
+    for (const row of fsRows) {
+      const id = String(row?.id || (row as any)?._docId || '').trim();
+      if (!id || row.status !== 'active' || isSampleUserRecord(id, row)) continue;
+      const { _docId: _ignored, ...cleanRow } = row as any;
+      byId.set(id, {
+        ...cleanRow,
+        id,
+        totalLessonsDelivered: completedCountByTutor.get(id) ?? cleanRow.totalLessonsDelivered ?? 0,
+      });
+      firestoreCount++;
+    }
+  } catch {
+    // Firestore REST read is best-effort; still merge server directory tutors below
+  }
+
+  let directoryCount = 0;
+  for (const rec of Object.values(directoryUsers)) {
+    if (!rec || isSampleUserRecord(rec.id, rec)) continue;
+    if (!isEligiblePublicTutorRecord(rec as any)) {
+      if (byId.has(rec.id)) {
+        byId.delete(rec.id);
+      }
+      continue;
+    }
+    const listing = buildPublicTutorListing(rec as any, {
+      completedLessonsCount: completedCountByTutor.get(rec.id) || 0,
+    });
+    if (!listing || listing.status !== 'active') continue;
+    directoryCount++;
+    const existing = byId.get(listing.id);
+    if (!existing) {
+      byId.set(listing.id, listing);
+    } else {
+      byId.set(listing.id, {
+        ...existing,
+        ...listing,
+        totalLessonsDelivered: Math.max(
+          Number(existing.totalLessonsDelivered || 0),
+          Number(listing.totalLessonsDelivered || 0)
+        ),
+      });
+    }
+  }
+
+  return {
+    tutors: Array.from(byId.values()),
+    firestoreCount,
+    directoryCount,
+  };
 }
 
 export function sanitizeDirectoryDocId(raw: unknown, fallbackPrefix = 'usr'): string {

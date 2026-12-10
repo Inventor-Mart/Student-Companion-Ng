@@ -200,7 +200,7 @@ export async function uploadLessonToYouTube(
     `Class Level: ${metadata.level || 'WAEC / JAMB / NECO SSCE'}`,
     `Tutor: ${metadata.tutorName || 'Certified Tutor'}`,
     `Official Channel: studentcompanion.ng@gmail.com`,
-    `Visit platform: https://studentcompanion.ng`,
+    `Visit platform: https://studentcompanion.com.ng`,
     `\n#StudentCompanion #WAEC #JAMB #NECO #NigeriaEducation`
   ].join('\n');
 

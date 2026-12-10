@@ -16,8 +16,11 @@ import { useApp } from '../../context/AppContext';
 import {
   DEFAULT_PAUSED_FEATURE_MESSAGE,
   compareSemver,
+  getApkDownloadHref,
   getCachedLatestApkRelease,
+  getNativeInstalledApkInfo,
   isBundledAndroidApkShell,
+  isNewerApkReleaseAvailable,
   isValidSafeExternalUrl,
   normalizeSemver
 } from '../../services/otaService';
@@ -41,34 +44,64 @@ export const AppUpdateGate: React.FC = () => {
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
 
-  const activeRelease = otaAppRelease;
-  const effectiveInstalledVersion = normalizeSemver(installedAppVersion);
+  const [dismissedApkTag, setDismissedApkTag] = useState<string | null>(() => {
+    try {
+      return typeof window !== 'undefined'
+        ? window.localStorage.getItem('sc_ota_dismissed_apk_build')
+        : null;
+    } catch {
+      return null;
+    }
+  });
 
-  const hasNewerVersion =
-    compareSemver(effectiveInstalledVersion, activeRelease.latestVersion) < 0;
-  const belowMinimum =
-    compareSemver(effectiveInstalledVersion, activeRelease.minimumSupportedVersion) < 0;
+  const activeRelease = otaAppRelease;
+  const nativeApkInfo = getNativeInstalledApkInfo();
+  const effectiveInstalledVersion = normalizeSemver(installedAppVersion);
 
   const isAndroidApkShell = isBundledAndroidApkShell();
   const cachedApkRelease = getCachedLatestApkRelease();
+  const hasNewerApkBuild =
+    isAndroidApkShell && isNewerApkReleaseAvailable(nativeApkInfo, cachedApkRelease);
+  const apkBuildIdentity =
+    cachedApkRelease?.versionName ||
+    (cachedApkRelease?.versionCode ? String(cachedApkRelease.versionCode) : null);
+  const isApkBuildDismissed = Boolean(apkBuildIdentity && dismissedApkTag === apkBuildIdentity);
+
+  const hasNewerVersion =
+    compareSemver(effectiveInstalledVersion, activeRelease.latestVersion) < 0 ||
+    (hasNewerApkBuild && !isApkBuildDismissed);
+  const belowMinimum =
+    compareSemver(effectiveInstalledVersion, activeRelease.minimumSupportedVersion) < 0;
+
   const fallbackApkUrl =
-    isAndroidApkShell && cachedApkRelease?.apkReady && isValidSafeExternalUrl(cachedApkRelease.apkUrl)
-      ? cachedApkRelease.apkUrl || undefined
+    isAndroidApkShell && cachedApkRelease?.apkReady
+      ? getApkDownloadHref(cachedApkRelease) || undefined
       : undefined;
 
   const effectiveDownloadUrl = isValidSafeExternalUrl(activeRelease.downloadUrl)
     ? activeRelease.downloadUrl
     : fallbackApkUrl;
-  const hasSafeDownloadUrl = isValidSafeExternalUrl(effectiveDownloadUrl);
+  const hasSafeDownloadUrl = Boolean(effectiveDownloadUrl);
   const isApkDownloadUrl = Boolean(
     effectiveDownloadUrl &&
       (effectiveDownloadUrl.toLowerCase().includes('.apk') ||
-        effectiveDownloadUrl.toLowerCase().includes('/releases/'))
+        effectiveDownloadUrl.toLowerCase().includes('/releases/') ||
+        effectiveDownloadUrl.toLowerCase().includes('/api/download/android-apk'))
   );
   const prioritizeApkInstallCta = isAndroidApkShell && hasSafeDownloadUrl;
   const apkLabelSuffix = cachedApkRelease?.versionName
     ? `v${cachedApkRelease.versionName}`
     : `v${activeRelease.latestVersion}`;
+
+  const handleDismissUpdate = () => {
+    if (hasNewerApkBuild && apkBuildIdentity) {
+      try {
+        window.localStorage.setItem('sc_ota_dismissed_apk_build', apkBuildIdentity);
+      } catch {}
+      setDismissedApkTag(apkBuildIdentity);
+    }
+    dismissOTAPrompt();
+  };
 
   const handleUpgradeNow = async () => {
     setIsUpgrading(true);
@@ -117,7 +150,7 @@ export const AppUpdateGate: React.FC = () => {
       (hasNewerVersion && activeRelease.upgradeMode === 'mandatory')
     ) {
       resolvedState = 'admin_notice';
-    } else if (hasNewerVersion && !isCurrentReleaseDismissed) {
+    } else if (hasNewerVersion && (!isCurrentReleaseDismissed || (hasNewerApkBuild && !isApkBuildDismissed))) {
       resolvedState = activeRelease.upgradeMode;
     }
   } else {
@@ -125,7 +158,7 @@ export const AppUpdateGate: React.FC = () => {
       resolvedState = 'maintenance';
     } else if (belowMinimum || (hasNewerVersion && activeRelease.upgradeMode === 'mandatory')) {
       resolvedState = 'mandatory';
-    } else if (hasNewerVersion && !isCurrentReleaseDismissed) {
+    } else if (hasNewerVersion && (!isCurrentReleaseDismissed || (hasNewerApkBuild && !isApkBuildDismissed))) {
       resolvedState = activeRelease.upgradeMode;
     }
   }
@@ -262,7 +295,7 @@ export const AppUpdateGate: React.FC = () => {
 
             <button
               type="button"
-              onClick={dismissOTAPrompt}
+              onClick={handleDismissUpdate}
               aria-label="Dismiss update banner"
               className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors"
             >
@@ -306,7 +339,7 @@ export const AppUpdateGate: React.FC = () => {
 
             <button
               type="button"
-              onClick={dismissOTAPrompt}
+              onClick={handleDismissUpdate}
               aria-label="Close update modal"
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
             >
@@ -406,7 +439,7 @@ export const AppUpdateGate: React.FC = () => {
 
               <button
                 type="button"
-                onClick={dismissOTAPrompt}
+                onClick={handleDismissUpdate}
                 className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-bold whitespace-nowrap cursor-pointer"
               >
                 Remind Me Later

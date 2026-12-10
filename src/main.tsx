@@ -9,10 +9,16 @@ const EXPLICIT_API_ORIGIN = String(import.meta.env.VITE_API_ORIGIN || '').trim()
 const REMOTE_API_ORIGIN = (
   EXPLICIT_API_ORIGIN || DEFAULT_LIVE_BACKEND_ORIGIN
 ).replace(/\/+$/, '');
-const isBundledAndroidApk =
-  typeof window !== 'undefined' && window.location.hostname === 'appassets.androidplatform.net';
+const hostnameLower =
+  typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+const isBundledAndroidApk = hostnameLower === 'appassets.androidplatform.net';
+const isCustomWebDomain =
+  hostnameLower === 'studentcompanion.com.ng' ||
+  hostnameLower === 'www.studentcompanion.com.ng' ||
+  hostnameLower === 'studentcompanion.ng' ||
+  hostnameLower === 'www.studentcompanion.ng';
 const isNetlifyHosted =
-  typeof window !== 'undefined' && window.location.hostname.toLowerCase().endsWith('.netlify.app');
+  hostnameLower.endsWith('.netlify.app') || isCustomWebDomain;
 const shouldRouteApiToRemoteOrigin =
   Boolean(EXPLICIT_API_ORIGIN) || isBundledAndroidApk || isNetlifyHosted;
 
@@ -21,6 +27,7 @@ if (typeof window !== 'undefined') {
     apiOrigin: REMOTE_API_ORIGIN,
     hasExplicitApiOrigin: Boolean(EXPLICIT_API_ORIGIN),
     isBundledAndroidApk,
+    isCustomWebDomain,
     isNetlifyHosted,
     shouldRouteApiToRemoteOrigin,
   };

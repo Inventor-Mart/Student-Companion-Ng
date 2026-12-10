@@ -41,7 +41,13 @@ export const OfflineIndicator: React.FC = () => {
     }
     setWakeElapsedSec(2);
     const id = window.setInterval(() => {
-      setWakeElapsedSec((sec) => sec + 1);
+      setWakeElapsedSec((sec) => {
+        const next = sec + 1;
+        if (next >= 35) {
+          setWakeDismissed(true);
+        }
+        return next;
+      });
     }, 1000);
     return () => window.clearInterval(id);
   }, [isWakingCloud]);
@@ -50,7 +56,8 @@ export const OfflineIndicator: React.FC = () => {
 
   const showOffline = isOffline || !browserOnline;
   const showSyncing = isSyncingOfflineQueue;
-  const showWakingCloud = !showOffline && !showSyncing && isWakingCloud && !wakeDismissed;
+  const showWakingCloud =
+    !showOffline && !showSyncing && isWakingCloud && !wakeDismissed && wakeElapsedSec < 35;
   const showPendingWhileOnline = !showOffline && !showWakingCloud && pendingSyncCount > 0 && !isSyncingOfflineQueue;
   const showSyncedNotice = !showOffline && !showSyncing && !showWakingCloud && Boolean(offlineSyncNotice);
 

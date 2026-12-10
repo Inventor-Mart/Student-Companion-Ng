@@ -8,9 +8,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 const pkgJson = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8'));
 
 export default defineConfig(({ command }) => {
+  const apkBuildNum = Number(process.env.GITHUB_RUN_NUMBER || 0);
   return {
     define: {
       __APP_VERSION__: JSON.stringify(pkgJson.version || '2.4.0'),
+      __APK_BUILD_NUMBER__: JSON.stringify(Number.isFinite(apkBuildNum) && apkBuildNum > 0 ? apkBuildNum : null),
     },
     plugins: [
       react(),
@@ -37,6 +39,10 @@ export default defineConfig(({ command }) => {
           theme_color: '#0B1526',
           background_color: '#0B1526',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          orientation: 'any',
+          prefer_related_applications: false,
+          categories: ['education', 'books'],
           start_url: '/',
           scope: '/',
           icons: [
@@ -63,7 +69,7 @@ export default defineConfig(({ command }) => {
         workbox: {
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['assets/aistudio/**'],
+          globIgnores: ['assets/aistudio/**', 'sw.js', 'sw-notifications.js', 'releases/**'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/manifest\.webmanifest$/],
           importScripts: ['/sw-notifications.js'],

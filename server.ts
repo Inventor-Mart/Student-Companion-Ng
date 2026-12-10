@@ -61,7 +61,10 @@ import {
   purgeSampleUsersFromDirectory,
   isPlaceholderEmail,
   hydrateDirectoryUsersFromFirestore,
-  syncDirectoryUserToFirestore
+  syncDirectoryUserToFirestore,
+  syncPublicTutorToFirestore,
+  deletePublicTutorFromFirestore,
+  getPublicTutorsSnapshot
 } from './serverUserDirectory';
 import {
   getStudentTierPricing,
@@ -164,9 +167,9 @@ app.get('/api/health', (_req, res) =>
   })
 );
 
-// Global Security Middleware (IP / Device Fingerprint Blocking & Sliding-Window Rate Limiting)
-app.use('/api', (req, res, next) => {
-  const origin = String(req.headers.origin || '').trim();
+function isAllowedCorsOrigin(originRaw: string): boolean {
+  const origin = String(originRaw || '').trim().replace(/\/+$/, '');
+  if (!origin) return false;
   const extraConfiguredOrigins = [
     process.env.SHARED_APP_URL,
     process.env.RENDER_EXTERNAL_URL,
@@ -176,17 +179,28 @@ app.use('/api', (req, res, next) => {
     .map((v) => String(v || '').trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
-  const isAllowedOrigin =
+  return (
+    origin === 'https://studentcompanion.com.ng' ||
+    origin === 'https://www.studentcompanion.com.ng' ||
+    origin === 'https://studentcompanion.ng' ||
+    origin === 'https://www.studentcompanion.ng' ||
     origin === 'https://appassets.androidplatform.net' ||
     origin === 'http://localhost' ||
     origin === 'https://localhost' ||
+    /^https?:\/\/localhost(?::\d+)?$/i.test(origin) ||
     origin === 'capacitor://localhost' ||
     /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(origin) ||
     /^https:\/\/[a-z0-9-]+(?:--[a-z0-9-]+)?\.netlify\.app$/i.test(origin) ||
     /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin) ||
-    extraConfiguredOrigins.includes(origin);
+    extraConfiguredOrigins.includes(origin)
+  );
+}
 
-  if (isAllowedOrigin) {
+// Global Security Middleware (IP / Device Fingerprint Blocking & Sliding-Window Rate Limiting)
+app.use('/api', (req, res, next) => {
+  const origin = String(req.headers.origin || '').trim();
+  if (isAllowedCorsOrigin(origin)) {
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     res.setHeader(
@@ -6544,7 +6558,7 @@ function collectDirectoryZipEntries(dirPath: string, zipPrefix: string): Array<{
   return results;
 }
 
-async function resolveCompiledAndroidApk(): Promise<{
+type ResolvedApkInfo = {
   apkReady: boolean;
   source?: 'local' | 'github';
   localPath?: string;
@@ -6560,7 +6574,15 @@ async function resolveCompiledAndroidApk(): Promise<{
   signingMode?: 'persistent' | 'ephemeral' | 'unknown';
   releasePageUrl?: string | null;
   publishedAt?: string | null;
-}> {
+};
+
+let apkReleaseMemoryCache: { data: ResolvedApkInfo; expiresAt: number } | null = null;
+const APK_STATUS_CACHE_TTL_MS = 60_000;
+
+async function resolveCompiledAndroidApk(forceRefresh = false): Promise<ResolvedApkInfo> {
+  if (!forceRefresh && apkReleaseMemoryCache && Date.now() < apkReleaseMemoryCache.expiresAt) {
+    return apkReleaseMemoryCache.data;
+  }
   const pkgVer = (() => {
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
@@ -6682,7 +6704,7 @@ async function resolveCompiledAndroidApk(): Promise<{
               ? 'ephemeral'
               : 'unknown';
 
-          return {
+          const resolvedGithubApk: ResolvedApkInfo = {
             apkReady: true,
             source: 'github',
             apkUrl: apkAsset.browser_download_url,
@@ -6698,12 +6720,22 @@ async function resolveCompiledAndroidApk(): Promise<{
             releasePageUrl: releaseData?.html_url ? String(releaseData.html_url) : null,
             publishedAt: String(metaJson?.builtAt || apkAsset.updated_at || releaseData?.published_at || ''),
           };
+          apkReleaseMemoryCache = {
+            data: resolvedGithubApk,
+            expiresAt: Date.now() + APK_STATUS_CACHE_TTL_MS,
+          };
+          return resolvedGithubApk;
         }
       }
     }
   } catch {}
 
-  return { apkReady: false };
+  const emptyApk: ResolvedApkInfo = { apkReady: false };
+  apkReleaseMemoryCache = {
+    data: emptyApk,
+    expiresAt: Date.now() + 15_000,
+  };
+  return emptyApk;
 }
 
 async function inspectGithubApkWorkflow(): Promise<{
@@ -6808,6 +6840,68 @@ app.get('/api/public-config', (req, res) => {
     googleMapsApiKey,
     paystackPublicKey: pubPaystack.startsWith('pk_live_') ? pubPaystack : '',
     appUrl: resolveStandalonePwaUrl(req),
+    canonicalDomains: ['studentcompanion.com.ng', 'www.studentcompanion.com.ng'],
+  });
+});
+
+app.get('/api/tutors/public', async (req, res) => {
+  try {
+    const idToken = extractFirebaseBearerToken(req);
+    const snapshot = await getPublicTutorsSnapshot({
+      idToken,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      success: true,
+      tutors: snapshot.tutors,
+      sourceStats: {
+        firestoreCount: snapshot.firestoreCount,
+        directoryCount: snapshot.directoryCount,
+        total: snapshot.tutors.length,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      tutors: [],
+      error: err?.message || 'Unable to load public tutor catalog.',
+    });
+  }
+});
+
+app.get('/api/system/domain-check', async (req, res) => {
+  const requestOrigin = String(req.headers.origin || '').trim();
+  const renderHosted = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+  let publicTutorCount = 0;
+  try {
+    const snapshot = await getPublicTutorsSnapshot();
+    publicTutorCount = snapshot.tutors.length;
+  } catch {
+    publicTutorCount = 0;
+  }
+
+  return res.json({
+    success: true,
+    requestOrigin: requestOrigin || null,
+    isOriginCorsAllowed: requestOrigin ? isAllowedCorsOrigin(requestOrigin) : true,
+    customDomainsAllowed: [
+      'https://studentcompanion.com.ng',
+      'https://www.studentcompanion.com.ng',
+    ],
+    backendUrl: resolveStandalonePwaUrl(req),
+    renderHosted,
+    publicTutorCount,
+    dnsRecords: [
+      { type: 'A', host: '@', value: '75.2.60.5', note: 'Netlify Load Balancer (Apex)' },
+      { type: 'CNAME', host: 'www', value: 'studentcompanionng.netlify.app', note: 'Netlify Subdomain Routing' },
+    ],
+    firebaseAuthorizedDomains: [
+      'studentcompanion.com.ng',
+      'www.studentcompanion.com.ng',
+      'studentcompanionng.netlify.app',
+      'student-companion-api-b373.onrender.com',
+    ],
+    checkedAt: new Date().toISOString(),
   });
 });
 
@@ -6854,8 +6948,9 @@ app.get('/api/system/integrations-status', (req, res) => {
 });
 
 app.get('/api/android/apk-status', async (req, res) => {
+  const forceRefresh = req.query.refresh === '1';
   const [resolved, workflowInfo] = await Promise.all([
-    resolveCompiledAndroidApk(),
+    resolveCompiledAndroidApk(forceRefresh),
     inspectGithubApkWorkflow(),
   ]);
   return res.json({
@@ -8315,7 +8410,7 @@ app.post('/api/notifications/send-digest', async (req, res) => {
     const gmailUser = (process.env.GMAIL_USER || 'martorefe@gmail.com').trim();
     const gmailPassword = (process.env.GMAIL_APP_PASSWORD || '').trim();
     const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
-    const appUrl = process.env.APP_URL || 'https://studentcompanion.ng';
+    const appUrl = process.env.APP_URL || 'https://studentcompanion.com.ng';
 
     const buildHtml = (recipientName: string) => `
       <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#070D18; color:#F8FAFC; padding:24px;">
@@ -8763,6 +8858,10 @@ app.post('/api/users/register', async (req, res) => {
     if (!saved) {
       return res.status(400).json({ success: false, error: 'Unable to register user profile.' });
     }
+    const idToken = extractFirebaseBearerToken(req);
+    if (idToken && saved.role === 'tutor') {
+      void syncPublicTutorToFirestore(saved, idToken);
+    }
 
     return res.json({
       success: true,
@@ -8817,6 +8916,14 @@ app.post('/api/users/sync-profile', async (req, res) => {
     if (!saved) {
       return res.status(400).json({ success: false, error: 'Skipped sample or invalid profile.' });
     }
+    const idToken = extractFirebaseBearerToken(req);
+    if (idToken) {
+      if (saved.role === 'tutor') {
+        void syncPublicTutorToFirestore(saved, idToken);
+      } else {
+        void deletePublicTutorFromFirestore(saved.id, idToken);
+      }
+    }
     return res.json({ success: true, user: saved });
   } catch (err: any) {
     return res.status(500).json({
@@ -8857,6 +8964,10 @@ app.post('/api/users/self-delete', async (req, res) => {
       userId: resolvedUserId || undefined,
       email: resolvedEmail || undefined
     });
+    const callerIdToken = extractFirebaseBearerToken(req);
+    if (callerIdToken && resolvedUserId) {
+      void deletePublicTutorFromFirestore(resolvedUserId, callerIdToken);
+    }
 
     const targetIds = new Set<string>([
       ...(resolvedUserId ? [resolvedUserId] : []),

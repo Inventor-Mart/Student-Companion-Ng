@@ -80,6 +80,22 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public String getAppVersionInfo() {
+            try {
+                android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                JSONObject info = new JSONObject();
+                info.put("versionName", pInfo.versionName != null ? pInfo.versionName : "2.4.0");
+                long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? pInfo.getLongVersionCode()
+                    : (long) pInfo.versionCode;
+                info.put("versionCode", code);
+                return info.toString();
+            } catch (Exception ignored) {
+                return "{}";
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

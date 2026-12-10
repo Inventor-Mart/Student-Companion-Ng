@@ -1649,6 +1649,46 @@
         "createdAt": { "type": "string", "maxLength": 100 }
       },
       "required": ["id", "parentId", "parentName", "parentPhone", "childId", "childName", "classLevel", "subject", "serviceFormat", "zoneTier", "zoneId", "maskedLandmark", "genderPreference", "ninVerifiedOnly", "isRebookRegular", "estimatedDistanceKm", "tuitionGrossNaira", "transportFeeNaira", "commissionRatePercent", "platformFeeNaira", "tutorNetNaira", "waveNumber", "candidateTutorIds", "homeCheckInPin", "status", "expiresAt", "createdAt"]
+    },
+    "PublicTutorListing": {
+      "title": "PublicTutorListing",
+      "description": "Sanitized, zero-PII public tutor marketplace catalog card visible across all devices and domains",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "subjects": { "type": "array" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "hourlyRateNaira": { "type": "number" },
+        "location": { "type": "string", "maxLength": 150 },
+        "state": { "type": "string", "maxLength": 80 },
+        "isNinVerified": { "type": "boolean" },
+        "education": { "type": "string", "maxLength": 200 },
+        "avatarUrl": { "type": "string", "maxLength": 50000 },
+        "bio": { "type": "string", "maxLength": 1500 },
+        "availableDays": { "type": "array" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "experienceYears": { "type": "number" },
+        "degrees": { "type": "array" },
+        "certifications": { "type": "array" },
+        "examSpecializations": { "type": "array" },
+        "curriculumHighlights": { "type": "array" },
+        "totalLessonsDelivered": { "type": "number" },
+        "completionRate": { "type": "number" },
+        "timetable": { "type": "array" },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other"] },
+        "zoneId": { "type": "string", "maxLength": 100 },
+        "zoneTier": { "type": "string", "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"] },
+        "zoneName": { "type": "string", "maxLength": 150 },
+        "corridor": { "type": "string", "maxLength": 150 },
+        "supportsKGPrimary": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "hidden"] },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "name", "subjects", "hourlyRateNaira", "state", "location", "isNinVerified", "education", "status", "updatedAt"]
     }
   },
   "firestore": {
@@ -1921,6 +1961,12 @@
         "$ref": "#/entities/TutorDispatchRequest"
       },
       "description": "Smart Uber-style instant tutor dispatch broadcasts for Benin City micro-zones"
+    },
+    "/public_tutors/{tutorId}": {
+      "schema": {
+        "$ref": "#/entities/PublicTutorListing"
+      },
+      "description": "Zero-PII public tutor marketplace catalog synchronized from verified educator accounts"
     }
   }
 }

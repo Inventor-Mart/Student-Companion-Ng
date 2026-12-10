@@ -119,14 +119,14 @@ export const StudyPodsExplorerModal: React.FC<StudyPodsExplorerModalProps> = ({
     playSound.tileTap();
     const zone = getZoneById(pod.zoneId);
     const remaining = 4 - pod.seatsFilled;
-    const text = `Join our ${pod.subject} Study Pod (${pod.gradeBand.replace(/_/g, ' ')}) in ${zone?.name || 'Benin City'}! Only ₦${pod.pricePerStudent.toLocaleString()} per student. ${remaining} seat${remaining === 1 ? '' : 's'} left on Student Companion: https://studentcompanion.ng/pods/${pod.podId}`;
+    const text = `Join our ${pod.subject} Study Pod (${pod.gradeBand.replace(/_/g, ' ')}) in ${zone?.name || 'Benin City'}! Only ₦${pod.pricePerStudent.toLocaleString()} per student. ${remaining} seat${remaining === 1 ? '' : 's'} left on Student Companion: https://studentcompanion.com.ng/pods/${pod.podId}`;
     const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank');
   };
 
   const handleCopyShareLink = (podId: string) => {
     playSound.tileTap();
-    const link = `https://studentcompanion.ng/pods/${podId}`;
+    const link = `https://studentcompanion.com.ng/pods/${podId}`;
     navigator.clipboard.writeText(link);
     setCopiedShareUrl(podId);
     setTimeout(() => setCopiedShareUrl(null), 2000);
