@@ -1026,6 +1026,19 @@ service cloud.firestore {
              data.updatedAt is string && data.updatedAt.size() <= 60;
     }
 
+    function isValidSchoolCurriculumSettings(data) {
+      return data.keys().hasAll(['schoolCode', 'adminId', 'curriculumTrack', 'enabledOptionalSubjects', 'hiddenSubjects', 'updatedAt']) &&
+             data.keys().hasOnly(['schoolCode', 'adminId', 'curriculumTrack', 'enabledOptionalSubjects', 'hiddenSubjects', 'updatedAt']) &&
+             data.schoolCode is string && data.schoolCode.size() >= 4 && data.schoolCode.size() <= 40 && data.schoolCode.matches('^[A-Z0-9_\\-]+$') &&
+             data.adminId is string && isValidId(data.adminId) &&
+             data.curriculumTrack in ['both', 'nerdc_2025', 'legacy'] &&
+             data.enabledOptionalSubjects is list && data.enabledOptionalSubjects.size() <= 20 &&
+             (data.enabledOptionalSubjects.size() == 0 || data.enabledOptionalSubjects[0] is string) &&
+             data.hiddenSubjects is list && data.hiddenSubjects.size() <= 30 &&
+             (data.hiddenSubjects.size() == 0 || data.hiddenSubjects[0] is string) &&
+             data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Students Collection (Paid subscriptions, addOns, XP & rank locked to Admin/Server)
@@ -1554,6 +1567,37 @@ service cloud.firestore {
       allow create: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == tutorId && isValidPublicTutorListing(incoming());
       allow update: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == existing().id && isValidPublicTutorListing(incoming());
       allow delete: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId));
+    }
+
+    // 21. Per-School 2025 NERDC Curriculum & Trade Subject Settings
+    match /school_curriculum_settings/{schoolCode} {
+      allow get: if isValidId(schoolCode) && isSignedIn();
+      allow list: if isAdmin() || (isVerified() && resource.data.adminId == request.auth.uid);
+      allow create: if isValidId(schoolCode) &&
+        incoming().schoolCode == schoolCode &&
+        isValidSchoolCurriculumSettings(incoming()) && (
+          isAdmin() ||
+          (
+            isVerified() &&
+            incoming().adminId == request.auth.uid &&
+            exists(/databases/$(database)/documents/schoolRegistry/$(schoolCode)) &&
+            get(/databases/$(database)/documents/schoolRegistry/$(schoolCode)).data.adminId == request.auth.uid
+          )
+        );
+      allow update: if isValidId(schoolCode) &&
+        isValidSchoolCurriculumSettings(incoming()) &&
+        incoming().schoolCode == existing().schoolCode &&
+        incoming().adminId == existing().adminId && (
+          isAdmin() ||
+          (
+            isVerified() &&
+            existing().adminId == request.auth.uid &&
+            exists(/databases/$(database)/documents/schoolRegistry/$(schoolCode)) &&
+            get(/databases/$(database)/documents/schoolRegistry/$(schoolCode)).data.adminId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['curriculumTrack', 'enabledOptionalSubjects', 'hiddenSubjects', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin();
     }
   }
 }

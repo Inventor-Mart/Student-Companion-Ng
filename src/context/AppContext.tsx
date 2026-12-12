@@ -66,7 +66,9 @@ import {
   NotificationPreferences,
   NotificationDeepLinkTab,
   GuestTrialSession,
-  StudentBand
+  StudentBand,
+  SchoolCurriculumTrack,
+  SchoolCurriculumSettings
 } from '../types';
 import {
   NEW_STUDENT_TRIAL_DAYS,
@@ -97,6 +99,11 @@ import {
   normalizeNigerianPhone
 } from '../utils/referralPromoPolicy';
 import { subscribeToAdminLessonNotes } from '../services/lessonNoteService';
+import {
+  normalizeSchoolCode,
+  subscribeSchoolCurriculumSettings,
+  saveSchoolCurriculumSettings
+} from '../services/schoolCurriculumService';
 import {
   DEFAULT_OTA_APP_RELEASE,
   OTA_FEATURE_CATALOG,
@@ -629,6 +636,13 @@ interface AppContextType {
     qualificationReason?: 'paid_students_threshold' | 'direct_subscription' | 'manual_override';
   };
   setStudentSubscriptionStatus: (studentId: string, isSubscribed: boolean, tier?: StudentSubscriptionTier) => Promise<void>;
+  schoolCurriculumSettings: SchoolCurriculumSettings | null;
+  updateSchoolCurriculumSettings: (params: {
+    schoolCode?: string;
+    curriculumTrack: SchoolCurriculumTrack;
+    enabledOptionalSubjects: string[];
+    hiddenSubjects: string[];
+  }) => Promise<{ success: boolean; syncedToCloud: boolean; error?: string }>;
 
   // 4-Tier Student Subscriptions & Entitlements
   subscribeStudentTier: (
@@ -2232,6 +2246,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsub = subscribeToAdminLessonNotes(setAdminLessonNotes);
     return () => unsub();
   }, []);
+
+  // Per-School 2025 NERDC Curriculum & Trade Electives Settings
+  const [schoolCurriculumSettings, setSchoolCurriculumSettings] =
+    useState<SchoolCurriculumSettings | null>(null);
+  const activeSchoolCurriculumCode = React.useMemo(() => {
+    const role = currentUserProfile?.role;
+    const rawCode =
+      role === 'admin' && currentUserProfile?.adminData?.schoolCode
+        ? currentUserProfile.adminData.schoolCode
+        : student.schoolCode || currentUserProfile?.adminData?.schoolCode || '';
+    return normalizeSchoolCode(rawCode);
+  }, [currentUserProfile?.role, currentUserProfile?.adminData?.schoolCode, student.schoolCode]);
+
+  useEffect(() => {
+    if (!activeSchoolCurriculumCode || activeSchoolCurriculumCode.length < 4) {
+      setSchoolCurriculumSettings(null);
+      return;
+    }
+    const unsub = subscribeSchoolCurriculumSettings(
+      activeSchoolCurriculumCode,
+      setSchoolCurriculumSettings
+    );
+    return () => unsub();
+  }, [activeSchoolCurriculumCode, currentUser?.uid, isFirebaseConnected]);
 
   // Live OTA App Updates, Feature Flags & Version Gate
   const [otaAppRelease, setOtaAppRelease] = useState<OTAAppReleaseConfig>(DEFAULT_OTA_APP_RELEASE);
@@ -7328,6 +7366,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateSchoolCurriculumSettings = useCallback(
+    async (params: {
+      schoolCode?: string;
+      curriculumTrack: SchoolCurriculumTrack;
+      enabledOptionalSubjects: string[];
+      hiddenSubjects: string[];
+    }): Promise<{ success: boolean; syncedToCloud: boolean; error?: string }> => {
+      const resolvedCode = normalizeSchoolCode(
+        params.schoolCode ||
+          currentUserProfile?.adminData?.schoolCode ||
+          student.schoolCode ||
+          ''
+      );
+      if (!resolvedCode || resolvedCode.length < 4) {
+        return {
+          success: false,
+          syncedToCloud: false,
+          error: 'A valid School Code is required before saving school curriculum settings.'
+        };
+      }
+      const existingOwnerId =
+        schoolCurriculumSettings &&
+        schoolCurriculumSettings.schoolCode === resolvedCode &&
+        schoolCurriculumSettings.adminId &&
+        schoolCurriculumSettings.adminId !== 'local_admin'
+          ? schoolCurriculumSettings.adminId
+          : undefined;
+      const adminId =
+        existingOwnerId ||
+        currentUser?.uid ||
+        currentUserProfile?.id ||
+        'local_admin';
+
+      try {
+        const result = await saveSchoolCurriculumSettings({
+          schoolCode: resolvedCode,
+          adminId,
+          curriculumTrack: params.curriculumTrack,
+          enabledOptionalSubjects: params.enabledOptionalSubjects,
+          hiddenSubjects: params.hiddenSubjects
+        });
+        setSchoolCurriculumSettings(result.settings);
+        return {
+          success: true,
+          syncedToCloud: result.syncedToCloud,
+          error: result.error
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          syncedToCloud: false,
+          error: err?.message || 'Could not update school curriculum settings.'
+        };
+      }
+    },
+    [
+      currentUserProfile?.adminData?.schoolCode,
+      currentUserProfile?.id,
+      currentUser?.uid,
+      student.schoolCode,
+      schoolCurriculumSettings
+    ]
+  );
+
   const [schoolLiveRostersByCode, setSchoolLiveRostersByCode] = useState<
     Record<string, { schoolCode: string; school?: any; students: any[]; metrics: any; fetchedAt: string }>
   >({});
@@ -11539,6 +11641,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ensureAdminSchoolCode,
         getSchoolAccreditationMetrics,
         setStudentSubscriptionStatus,
+        schoolCurriculumSettings,
+        updateSchoolCurriculumSettings,
         subscribeStudentTier,
         unlockStudentAddOn,
         recordDailyGameAttempt,

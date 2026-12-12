@@ -1,4 +1,5 @@
 import { CBTExam } from '../types';
+import { NERDC_2025_CBT_EXAMS } from './nerdc2025CbtExams';
 
 export const CBT_EXAMS_DATABASE: CBTExam[] = [
   // --- 1. JAMB UTME BIOLOGY ---
@@ -1028,5 +1029,6 @@ export const CBT_EXAMS_DATABASE: CBTExam[] = [
         topicRef: 'Excretory Systems & Nephron Physiology'
       }
     ]
-  }
+  },
+  ...NERDC_2025_CBT_EXAMS
 ];

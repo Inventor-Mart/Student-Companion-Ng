@@ -7,6 +7,11 @@ import { ExamPrepUnlockModal } from './exam-prep/ExamPrepUnlockModal';
 import { TermlyDrillHub } from './TermlyDrillHub';
 import { useActiveExamBackGuard, useBackHandler } from '../../lib/backNavigation';
 import {
+  LEGACY_OVERLAP_SUBJECTS,
+  NERDC_2025_NEW_CORE_SUBJECTS,
+  getSubjectCurriculumTag
+} from '../../data/nerdc2025Catalog';
+import {
   Timer,
   Flag,
   ChevronLeft,
@@ -47,7 +52,7 @@ export const CBTEngine: React.FC = () => {
 
 // Exam Catalog Component
 const CBTExamCatalog: React.FC<{ onSelectExam: (exam: CBTExam) => void; onOpenFormulas: () => void }> = ({ onSelectExam, onOpenFormulas }) => {
-  const { student, examPrepState, isSubjectExamUnlocked } = useApp();
+  const { student, examPrepState, isSubjectExamUnlocked, schoolCurriculumSettings } = useApp();
   const [filterType, setFilterType] = useState<string>('ALL');
   const [selectedSubject, setSelectedSubject] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -89,14 +94,24 @@ const CBTExamCatalog: React.FC<{ onSelectExam: (exam: CBTExam) => void; onOpenFo
   };
 
   // Strict enrolled-class CBT access (BECE unlocked for JSS 3, WAEC/NECO/JAMB unlocked for SS 3)
+  const hiddenSchoolSubjects = new Set(
+    (schoolCurriculumSettings?.hiddenSubjects || []).map(s => s.trim().toLowerCase())
+  );
+  const schoolTrack = schoolCurriculumSettings?.curriculumTrack || 'both';
+
   const classAllowedExams = CBT_EXAMS_DATABASE.filter(e => {
-    if (enrolledClass === 'SS 3') {
-      return e.classLevel === 'SS 3' || e.examType === 'JAMB_UTME' || e.examType === 'WAEC' || e.examType === 'NECO';
-    }
-    if (enrolledClass === 'JSS 3') {
-      return e.classLevel === 'JSS 3' || e.examType === 'BECE';
-    }
-    return e.classLevel === enrolledClass || (e.examType === 'TERM_MOCK' && e.classLevel === enrolledClass);
+    const matchesClass =
+      enrolledClass === 'SS 3'
+        ? e.classLevel === 'SS 3' || e.examType === 'JAMB_UTME' || e.examType === 'WAEC' || e.examType === 'NECO'
+        : enrolledClass === 'JSS 3'
+        ? e.classLevel === 'JSS 3' || e.examType === 'BECE'
+        : e.classLevel === enrolledClass || (e.examType === 'TERM_MOCK' && e.classLevel === enrolledClass);
+
+    if (!matchesClass) return false;
+    if (hiddenSchoolSubjects.has(e.subject.toLowerCase())) return false;
+    if (schoolTrack === 'nerdc_2025' && LEGACY_OVERLAP_SUBJECTS.has(e.subject)) return false;
+    if (schoolTrack === 'legacy' && NERDC_2025_NEW_CORE_SUBJECTS.has(e.subject)) return false;
+    return true;
   });
 
   const availableSubjects = Array.from(new Set(classAllowedExams.map(e => e.subject)));
@@ -282,6 +297,14 @@ const CBTExamCatalog: React.FC<{ onSelectExam: (exam: CBTExam) => void; onOpenFo
                       <>
                         <span className="text-xs text-slate-400">·</span>
                         <span className="text-[11px] text-slate-400">{exam.classLevel}</span>
+                      </>
+                    )}
+                    {getSubjectCurriculumTag(exam.subject) && (
+                      <>
+                        <span className="text-xs text-slate-400">·</span>
+                        <span className="text-[11px] text-sky-400 font-semibold">
+                          {getSubjectCurriculumTag(exam.subject)}
+                        </span>
                       </>
                     )}
                   </div>

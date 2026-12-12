@@ -9,6 +9,11 @@ import { calculateRealisticStudyMinutes } from '../../utils/studyDuration';
 import { getNerdcTermAccessStatus } from '../../utils/referralPromoPolicy';
 import { getSubjectVisualTheme } from '../../utils/subjectThemes';
 import {
+  applySchoolCurriculumToSubjectList,
+  getSubjectCurriculumTag,
+  NERDC_2025_OPTIONAL_TRADES
+} from '../../data/nerdc2025Catalog';
+import {
   getSoundMuted,
   playSound,
   toggleSoundMuted
@@ -400,6 +405,141 @@ const SUBJECT_CURRICULUM_METADATA: Record<
       'Commercial banks create money through fractional-reserve credit multiplication.',
       'A balance of payments surplus occurs when total export earnings exceed total import expenditures.'
     ]
+  },
+  'Livestock Farming': {
+    topic: '2025 NERDC Entrepreneurship: Commercial Poultry, Ruminant & Rabbit Husbandry',
+    subtopics: [
+      'Classification of Farm Livestock (Poultry, Sheep, Goats, Cattle, Pigs, Rabbits)',
+      'Deep Litter vs Battery Cage Housing & Biosecurity Protocols',
+      'Feed Formulation, Ration Balancing & Forage Conservation (Hay & Silage)',
+      'Common Livestock Diseases (Newcastle, Coccidiosis, PPR) & Vaccination Schedules'
+    ],
+    summary:
+      'Practical Nigerian livestock production, housing systems, feed compounding, vaccination calendars, and agribusiness record keeping under the 2025 NERDC curriculum.',
+    takeaways: [
+      'Starter mash provides high crude protein (21–24%) for rapid early chick growth.',
+      'Strict biosecurity footbaths and vaccination schedules prevent catastrophic flock mortality.'
+    ]
+  },
+  'Citizenship and Heritage Studies (CHS)': {
+    topic: '2025 NERDC Senior Core: Nigerian Constitutional Heritage, Rights & Civic Integrity',
+    subtopics: [
+      'Pre-Colonial Nigerian Governance Heritage (Oyo, Benin, Kanem-Borno, Igbo Village Democracy)',
+      'Chapter IV Fundamental Human Rights & Constitutional Obligations',
+      'Rule of Law, Electoral Integrity & INEC Democratic Safeguards',
+      'Anti-Corruption Institutions (EFCC, ICPC), Human Rights Defenders & Nation Building'
+    ],
+    summary:
+      'Unified Senior Secondary 2025 NERDC curriculum connecting Nigerian historical heritage with constitutional citizenship, civic duties, and democratic accountability.',
+    takeaways: [
+      'Citizenship carries both constitutional rights under Chapter IV and civic duties such as tax compliance.',
+      'Preserving positive cultural heritage strengthens national unity and ethical leadership.'
+    ]
+  },
+  'Digital Technologies': {
+    topic: '2025 NERDC Core: Computational Thinking, Coding, AI Literacy & Cyber Hygiene',
+    subtopics: [
+      'Hardware Architecture, Binary Logic & Digital Communication Networks',
+      'Algorithms, Flowcharts & Introductory Python / Block Programming',
+      'Spreadsheet Modeling, Data Visualization & Cloud Collaboration',
+      'Cybersecurity, Phishing Prevention & Responsible Artificial Intelligence'
+    ],
+    summary:
+      'Modern 2025 NERDC computing curriculum blending foundational digital literacy, algorithmic problem-solving, safe cloud collaboration, and AI awareness.',
+    takeaways: [
+      'An algorithm is a finite, unambiguous step-by-step procedure for solving a computational problem.',
+      'Multi-factor authentication and verification of AI outputs protect digital citizens from fraud.'
+    ]
+  },
+  'Social and Citizenship Studies': {
+    topic: '2025 NERDC Junior Core: Nigerian Culture, Family Values, Safety & Civic Duty',
+    subtopics: [
+      'Family Socialization, Kinship Networks & Community Harmony',
+      'Nigerian Cultural Diversity, National Symbols & Unity in Diversity',
+      'Road Safety Regulations, FRSC Guidelines & Drug Abuse Prevention',
+      'Honesty, Punctuality & Responsible Junior Citizenship at School'
+    ],
+    summary:
+      '2025 NERDC Junior Secondary fusion of social values, road safety, anti-cultism awareness, and foundational civic responsibility.',
+    takeaways: [
+      'National symbols such as the Coat of Arms and Green-White-Green flag inspire unity and pride.',
+      'Responsible citizenship starts with honesty, safety compliance, and respect for public property.'
+    ]
+  },
+  'Solar PV Installation and Maintenance': {
+    topic: '2025 NERDC Trade: Off-Grid Solar Sizing, Inverters & Safe DC/AC Wiring',
+    subtopics: [
+      'Solar Irradiance, PV Cell Operation & Panel Orientation in Nigeria',
+      'Load Auditing, Battery Bank Sizing (Ah) & Depth of Discharge (DoD)',
+      'MPPT vs PWM Charge Controllers & Pure Sine Wave Inverter Selection',
+      'DC Breakers, Surge Protection, Earthing & Preventive Maintenance'
+    ],
+    summary:
+      'Hands-on renewable energy trade equipping Nigerian students to audit household loads, size LiFePO4 or tubular batteries, and wire safe solar installations.',
+    takeaways: [
+      'MPPT charge controllers harvest up to 25–30% more energy than PWM units under varying sun.',
+      'Always isolate PV arrays with DC breakers before servicing batteries or inverter terminals.'
+    ]
+  },
+  'Computer Hardware and GSM Repairs': {
+    topic: '2025 NERDC Trade: PC Assembly, Motherboard Diagnostics & Mobile Phone Servicing',
+    subtopics: [
+      'ESD Safety, Precision Toolkit & Digital Multimeter Continuity Testing',
+      'Laptop/Desktop Architecture: CPU, RAM, NVMe SSD & PSU Troubleshooting',
+      'Smartphone Hardware Diagnostics: Screens, Charging Ports & Battery Swaps',
+      'Firmware Flashing, Data Backup Hygiene & Repair Workshop Ethics'
+    ],
+    summary:
+      'Vocational hardware diagnostics and GSM servicing course covering ESD protection, multimeter testing, component replacement, and clean firmware recovery.',
+    takeaways: [
+      'Always wear an anti-static wrist strap and disconnect battery flex cables before probing PCBs.',
+      'Measuring voltage and diode-mode resistance with a multimeter pinpoints faulty charging ICs quickly.'
+    ]
+  },
+  'Fashion Design and Garment Making': {
+    topic: '2025 NERDC Trade: Pattern Drafting, Garment Construction & Nigerian Textile Styling',
+    subtopics: [
+      'Accurate Body Measurement, Sloper Blocks & Seam Allowances',
+      'Operating & Threading Electric/Treadle Sewing Machines Safely',
+      'Cutting & Handling Ankara, Adire, Aso-Oke & Interfacing Fabrics',
+      'Neat Finishing: Zippers, Hemming, Pressing & Boutique Costing'
+    ],
+    summary:
+      'Entrepreneurial apparel design trade covering body measurement charts, basic bodice/skirt block drafting, machine stitching, and commercial tailoring.',
+    takeaways: [
+      'Pressing seams at every assembly stage produces crisp, boutique-grade Nigerian garments.',
+      'Accurate grainline alignment prevents Ankara prints and sleeves from twisting after washing.'
+    ]
+  },
+  'Beauty and Cosmetology': {
+    topic: '2025 NERDC Trade: Hair Care, Skincare Hygiene, Safe Formulation & Salon Practice',
+    subtopics: [
+      'Tool Sterilization, Salon Sanitation & Client Consultation Standards',
+      'Scalp Physiology, Natural Hair Braiding & Conditioning Regimens',
+      'Skin Types, Shea Butter Formulations & Safe Cosmetic Ingredients',
+      'Manicure/Pedicure Safety & Beauty Studio Entrepreneurship'
+    ],
+    summary:
+      'Professional cosmetology trade focused on infection control, Nigerian hair and skincare science, natural oil blending, and ethical salon management.',
+    takeaways: [
+      'Disinfecting combs, clippers, and tweezers between every client prevents fungal and bacterial spread.',
+      'Patch-testing skincare blends protects sensitive skin from allergic reactions.'
+    ]
+  },
+  'Horticulture and Crop Production': {
+    topic: '2025 NERDC Trade: Vegetable Nurseries, Grafting, Drip Irrigation & Agribusiness',
+    subtopics: [
+      'Nursery Bed Preparation, Seed Viability & Transplanting (Tomatoes, Pepper, Ugu)',
+      'Vegetative Propagation: Budding, Grafting & Air Layering in Fruit Trees',
+      'Drip Irrigation, Organic Composting & Integrated Pest Management (IPM)',
+      'Post-Harvest Grading, Cold Storage & Market Linkage Strategies'
+    ],
+    summary:
+      'High-value market gardening and nursery management trade teaching year-round vegetable production, fruit tree grafting, and post-harvest value addition.',
+    takeaways: [
+      'Hardening off seedlings 5–7 days before transplanting drastically lowers field shock losses.',
+      'Drip irrigation delivers water directly to root zones, cutting evaporation and weed growth.'
+    ]
   }
 };
 
@@ -419,7 +559,8 @@ export const SchemeOfWorkHub: React.FC<SchemeOfWorkHubProps> = ({ adminDirectory
     adminLessonNotes,
     isSuperAdmin,
     effectiveTermBypass,
-    setAdminTermLockOverride
+    setAdminTermLockOverride,
+    schoolCurriculumSettings
   } = useApp();
 
   const shouldReduceMotion = useReducedMotion();
@@ -435,6 +576,24 @@ export const SchemeOfWorkHub: React.FC<SchemeOfWorkHubProps> = ({ adminDirectory
   const [focusedSubject, setFocusedSubject] = useState<{ subject: string; stream: AcademicStream } | null>(null);
   const [activeWeek, setActiveWeek] = useState<number>(1);
   const [isMuted, setIsMuted] = useState<boolean>(() => getSoundMuted());
+  const [showOptionalTrades, setShowOptionalTrades] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('sc_show_nerdc_trades') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleOptionalTrades = () => {
+    playSound.tileTap();
+    setShowOptionalTrades(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('sc_show_nerdc_trades', String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const classLevels: NigerianClassLevel[] = ['JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3'];
 
@@ -541,10 +700,44 @@ export const SchemeOfWorkHub: React.FC<SchemeOfWorkHubProps> = ({ adminDirectory
         }
       });
 
-    return baseList;
+    return applySchoolCurriculumToSubjectList(
+      baseList,
+      targetClass,
+      adminDirectoryMode ? null : schoolCurriculumSettings,
+      adminDirectoryMode || showOptionalTrades
+    );
   };
 
   const officialSubjectsWithStream = getOfficialSubjects();
+
+  const streamCounts = React.useMemo(() => {
+    if (!selectedClass.startsWith('SS')) {
+      return { science: 0, arts: 0, all: officialSubjectsWithStream.length };
+    }
+    const clsKey = (selectedClass === 'University Aspirant' ? 'SS 3' : selectedClass) as 'SS 1' | 'SS 2' | 'SS 3';
+    const seniorConfig = OFFICIAL_SUBJECTS_BY_CLASS[clsKey];
+    const effectiveSettings = adminDirectoryMode ? null : schoolCurriculumSettings;
+    const includeTrades = adminDirectoryMode || showOptionalTrades;
+    const sciList = applySchoolCurriculumToSubjectList(
+      seniorConfig.Science.map(s => ({ subject: s, stream: 'Science' as AcademicStream })),
+      clsKey,
+      effectiveSettings,
+      includeTrades
+    );
+    const artList = applySchoolCurriculumToSubjectList(
+      seniorConfig['Non-Science'].map(s => ({ subject: s, stream: 'Non-Science' as AcademicStream })),
+      clsKey,
+      effectiveSettings,
+      includeTrades
+    );
+    const combinedRaw: { subject: string; stream: AcademicStream }[] = [...sciList];
+    artList.forEach(item => {
+      if (!combinedRaw.some(c => c.subject === item.subject)) {
+        combinedRaw.push(item);
+      }
+    });
+    return { science: sciList.length, arts: artList.length, all: combinedRaw.length };
+  }, [selectedClass, adminDirectoryMode, schoolCurriculumSettings, showOptionalTrades, officialSubjectsWithStream.length]);
 
   const getTopicForSubject = (
     subjectName: string,
@@ -598,27 +791,105 @@ export const SchemeOfWorkHub: React.FC<SchemeOfWorkHubProps> = ({ adminDirectory
       }
     }
 
+    const computeAssociatedQuizId = () => {
+      const clsTag = (selectedClass === 'University Aspirant' ? 'SS 3' : selectedClass)
+        .toLowerCase()
+        .replace(/\s+/g, '');
+      if (subjectName === 'Livestock Farming') return `livestock-${clsTag}-drill`;
+      if (subjectName === 'Citizenship and Heritage Studies (CHS)') return `chs-${clsTag}-drill`;
+      if (subjectName === 'Digital Technologies') return `digital-tech-${clsTag}-drill`;
+      if (subjectName === 'Social and Citizenship Studies') return `social-citizenship-${clsTag}-drill`;
+      if (NERDC_2025_OPTIONAL_TRADES.includes(subjectName as any)) return `nerdc-trade-${clsTag}-drill`;
+      return selectedClass === 'SS 3'
+        ? 'jamb-utme-biology-2025'
+        : selectedClass === 'JSS 3'
+        ? 'bece-math-junior-2024'
+        : selectedClass === 'JSS 1'
+        ? 'jss1-math-basic-science-2025'
+        : selectedClass === 'JSS 2'
+        ? 'jss2-algebra-integrated-science-2025'
+        : selectedClass === 'SS 1'
+        ? 'ss1-promotional-math-biology-2025'
+        : 'ss2-promotional-physics-chemistry-2025';
+    };
+
     const existing =
-      NIGERIAN_CURRICULUM_TOPICS.find(
+      weekOverride !== undefined
+        ? NIGERIAN_CURRICULUM_TOPICS.find(
+            t =>
+              t.classLevel === selectedClass &&
+              t.subject.toLowerCase() === subjectName.toLowerCase() &&
+              t.term === term &&
+              t.weekNumber === weekOverride
+          )
+        : NIGERIAN_CURRICULUM_TOPICS.find(
+            t =>
+              t.classLevel === selectedClass &&
+              t.subject.toLowerCase() === subjectName.toLowerCase() &&
+              t.term === term
+          ) ||
+          NIGERIAN_CURRICULUM_TOPICS.find(
+            t =>
+              t.classLevel === selectedClass &&
+              t.subject.toLowerCase() === subjectName.toLowerCase()
+          );
+
+    if (existing) return existing;
+
+    if (weekOverride === 13) {
+      const termTopics = NIGERIAN_CURRICULUM_TOPICS.filter(
         t =>
           t.classLevel === selectedClass &&
           t.subject.toLowerCase() === subjectName.toLowerCase() &&
           t.term === term &&
-          (weekOverride !== undefined ? t.weekNumber === weekOverride : true)
-      ) ||
-      NIGERIAN_CURRICULUM_TOPICS.find(
-        t =>
-          t.classLevel === selectedClass &&
-          t.subject.toLowerCase() === subjectName.toLowerCase() &&
-          t.term === term
-      ) ||
-      NIGERIAN_CURRICULUM_TOPICS.find(
-        t =>
-          t.classLevel === selectedClass &&
-          t.subject.toLowerCase() === subjectName.toLowerCase()
-      );
+          t.weekNumber >= 1 &&
+          t.weekNumber <= 12
+      ).sort((a, b) => a.weekNumber - b.weekNumber);
 
-    if (existing) return existing;
+      if (termTopics.length >= 2) {
+        const revisionRows = termTopics
+          .map(
+            t =>
+              `| **Week ${t.weekNumber}** | ${t.topicTitle} | ${t.keyTakeaways[0] || t.summary} |`
+          )
+          .join('\n');
+
+        return {
+          id: `${subjectName.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${selectedClass
+            .toLowerCase()
+            .replace(/\s+/g, '')}-t${term[0]}-w13-revision`,
+          classLevel: selectedClass,
+          stream,
+          subject: subjectName,
+          term,
+          weekNumber: 13,
+          topicTitle: `${term} Comprehensive Revision & Exam Readiness (${subjectName})`,
+          subtopics: [
+            `Complete Weeks 1–12 ${subjectName} Concept Review`,
+            'Terminal Examination & Continuous Assessment Synthesis',
+            'High-Yield Practical & CBT Drill Preparation'
+          ],
+          readingTimeMinutes: 9,
+          summary: `End-of-term Week 13 master revision guide synthesizing all ${termTopics.length} weekly ${subjectName} modules covered in ${selectedClass} ${term}.`,
+          contentMarkdown: `### 1. ${term} Master Revision Overview (${selectedClass} · ${subjectName})
+Week 13 consolidates every core principle, practical standard, and diagnostic takeaway covered across Weeks 1–12 of **${term}** in **${selectedClass} ${subjectName}** ahead of terminal assessments.
+
+### 2. Week-by-Week Syllabus Synthesis Table
+| Week | Topic Mastered | High-Yield Takeaway |
+|---|---|---|
+${revisionRows}
+
+### 3. Examination & CBT Readiness Strategy
+- Review each row in the synthesis table above and revisit any week whose core concept feels unfamiliar before taking the term drill.
+- Practise timing and careful question reading inside the linked CBT Assessment Center drill.`,
+          keyTakeaways: [
+            `All ${termTopics.length} weekly topics in ${selectedClass} ${subjectName} (${term}) combine into one connected exam blueprint.`,
+            'Paired active recall across practical rules and CBT checkpoint questions builds speed and accuracy.'
+          ],
+          associatedQuizId: termTopics[0].associatedQuizId || computeAssociatedQuizId()
+        };
+      }
+    }
 
     const metadata = SUBJECT_CURRICULUM_METADATA[subjectName] || {
       topic: `${subjectName}: NERDC Scheme of Work & Examination Guide`,
@@ -646,11 +917,12 @@ export const SchemeOfWorkHub: React.FC<SchemeOfWorkHubProps> = ({ adminDirectory
       subject: subjectName,
       term,
       weekNumber: weekNum,
-      topicTitle: metadata.topic,
+      topicTitle:
+        weekNum === 1 ? metadata.topic : `Week ${weekNum}: ${metadata.topic}`,
       subtopics: metadata.subtopics,
       readingTimeMinutes: 7,
       summary: metadata.summary,
-      contentMarkdown: `### 1. Subject Overview: ${subjectName} (${selectedClass})
+      contentMarkdown: `### 1. Subject Overview: ${subjectName} (${selectedClass} · ${term} · Week ${weekNum})
 
 This digital module is aligned with the Nigerian Educational Research and Development Council (NERDC) and West African Examinations Council (WAEC/BECE) standards for **${selectedClass}**.
 
@@ -688,18 +960,7 @@ This digital module is aligned with the Nigerian Educational Research and Develo
 2. Link theoretical concepts to everyday Nigerian examples (agriculture, commerce, public governance, technological infrastructure).
 3. Test yourself regularly using the CBT Examination simulator to build speed and accuracy under timed conditions.`,
       keyTakeaways: metadata.takeaways,
-      associatedQuizId:
-        selectedClass === 'SS 3'
-          ? 'jamb-utme-biology-2025'
-          : selectedClass === 'JSS 3'
-          ? 'bece-math-junior-2024'
-          : selectedClass === 'JSS 1'
-          ? 'jss1-math-basic-science-2025'
-          : selectedClass === 'JSS 2'
-          ? 'jss2-algebra-integrated-science-2025'
-          : selectedClass === 'SS 1'
-          ? 'ss1-promotional-math-biology-2025'
-          : 'ss2-promotional-physics-chemistry-2025'
+      associatedQuizId: computeAssociatedQuizId()
     };
   };
 
@@ -932,7 +1193,7 @@ This digital module is aligned with the Nigerian Educational Research and Develo
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-xs font-bold text-white">{jss} · Junior Secondary</span>
                 <span className="text-[11px] font-semibold text-emerald-400 tabular-nums">
-                  15 Subjects
+                  {OFFICIAL_SUBJECTS_BY_CLASS[jss].length} Subjects
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -961,6 +1222,7 @@ This digital module is aligned with the Nigerian Educational Research and Develo
 
           {(['SS 1', 'SS 2', 'SS 3'] as const).map(sss => {
             const conf = OFFICIAL_SUBJECTS_BY_CLASS[sss];
+            const totalUnique = Array.from(new Set([...conf.Science, ...conf['Non-Science']])).length;
             return (
               <div
                 key={sss}
@@ -971,7 +1233,7 @@ This digital module is aligned with the Nigerian Educational Research and Develo
                     {sss} · Senior Secondary {sss === 'SS 3' ? '(WAEC & JAMB)' : ''}
                   </span>
                   <span className="text-[11px] font-semibold text-indigo-400 tabular-nums">
-                    20 Subjects
+                    {totalUnique} Subjects
                   </span>
                 </div>
 
@@ -1181,10 +1443,10 @@ This digital module is aligned with the Nigerian Educational Research and Develo
                   {streamOpt === 'Non-Science' && <GraduationCap className="w-3.5 h-3.5" />}
                   <span>
                     {streamOpt === 'Non-Science'
-                      ? 'Arts & Comm (9)'
+                      ? `Arts & Comm (${streamCounts.arts})`
                       : streamOpt === 'Science'
-                      ? 'Science (11)'
-                      : 'All (20)'}
+                      ? `Science (${streamCounts.science})`
+                      : `All (${streamCounts.all})`}
                   </span>
                 </button>
               ))}
@@ -1241,6 +1503,9 @@ This digital module is aligned with the Nigerian Educational Research and Develo
                           <div className="min-w-0">
                             <div className={`text-[11px] font-semibold ${theme.accentTextClass}`}>
                               {selectedClass} · {selectedTerm}
+                              {getSubjectCurriculumTag(focusedSubject.subject)
+                                ? ` · ${getSubjectCurriculumTag(focusedSubject.subject)}`
+                                : ''}
                             </div>
                             <h3 className="text-base sm:text-lg font-bold text-white leading-tight truncate">
                               {focusedSubject.subject}
@@ -1467,30 +1732,66 @@ This digital module is aligned with the Nigerian Educational Research and Develo
                 transition={{ duration: 0.18 }}
                 className="space-y-3.5"
               >
-                {/* Single Clean Search Input */}
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    placeholder={`Search ${officialSubjectsWithStream.length} ${selectedClass} subjects...`}
-                    className="w-full min-h-[42px] bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
-                  />
-                  {searchQuery && (
+                {/* Search Input + Optional 2025 NERDC Trade Electives Toggle */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      placeholder={`Search ${officialSubjectsWithStream.length} ${selectedClass} subjects...`}
+                      className="w-full min-h-[42px] bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound.tileTap();
+                          setSearchQuery('');
+                        }}
+                        className="absolute right-2 top-1.5 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {!schoolCurriculumSettings && !adminDirectoryMode && (
                     <button
                       type="button"
-                      onClick={() => {
-                        playSound.tileTap();
-                        setSearchQuery('');
-                      }}
-                      className="absolute right-2 top-1.5 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-white cursor-pointer"
-                      aria-label="Clear search"
+                      onClick={handleToggleOptionalTrades}
+                      className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        showOptionalTrades
+                          ? 'bg-emerald-950/70 border-emerald-600/60 text-emerald-300'
+                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
                     >
-                      <X className="w-4 h-4" />
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {showOptionalTrades
+                          ? `Showing ${NERDC_2025_OPTIONAL_TRADES.length} NERDC Trades`
+                          : `+${NERDC_2025_OPTIONAL_TRADES.length} NERDC Trades`}
+                      </span>
                     </button>
                   )}
                 </div>
+
+                {schoolCurriculumSettings && !adminDirectoryMode && (
+                  <p className="text-[11px] text-slate-400 px-0.5">
+                    Curriculum configured by school code{' '}
+                    <span className="font-mono font-semibold text-emerald-300">
+                      {schoolCurriculumSettings.schoolCode}
+                    </span>{' '}
+                    ·{' '}
+                    {schoolCurriculumSettings.curriculumTrack === 'nerdc_2025'
+                      ? '2025 NERDC Focus'
+                      : schoolCurriculumSettings.curriculumTrack === 'legacy'
+                      ? 'Traditional Track'
+                      : '2025 NERDC & Traditional Side-by-Side'}
+                  </p>
+                )}
 
                 {filteredSubjects.length === 0 ? (
                   <div className="bg-slate-900/70 rounded-2xl p-8 text-center border border-slate-800">
@@ -1585,8 +1886,13 @@ This digital module is aligned with the Nigerian Educational Research and Develo
                           <div
                             className={`mt-2.5 flex items-center justify-between text-[11px] font-semibold ${theme.accentTextClass}`}
                           >
-                            <span>13 Weeks</span>
-                            <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                            <span className="truncate">
+                              13 Weeks
+                              {getSubjectCurriculumTag(item.subject)
+                                ? ` · ${getSubjectCurriculumTag(item.subject)}`
+                                : ''}
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
                           </div>
                         </motion.button>
                       );

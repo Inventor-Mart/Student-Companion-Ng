@@ -1611,5 +1611,13 @@ export interface TournamentRegistrationRecord {
   submittedAt?: string;
 }
 
+export type SchoolCurriculumTrack = 'both' | 'nerdc_2025' | 'legacy';
 
-
+export interface SchoolCurriculumSettings {
+  schoolCode: string;
+  adminId: string;
+  curriculumTrack: SchoolCurriculumTrack;
+  enabledOptionalSubjects: string[];
+  hiddenSubjects: string[];
+  updatedAt: string;
+}

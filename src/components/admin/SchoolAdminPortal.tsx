@@ -9,6 +9,13 @@ import { playSound, toggleSoundMuted, getSoundMuted } from '../../utils/audioSyn
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../utils/paystackConfig';
 import { useBackHandler } from '../../lib/backNavigation';
 import {
+  ALL_PUBLISHABLE_SECONDARY_SUBJECTS,
+  NERDC_2025_OPTIONAL_TRADES,
+  NERDC_2025_OPTIONAL_TRADE_META,
+  getSubjectCurriculumTag
+} from '../../data/nerdc2025Catalog';
+import { SchoolCurriculumTrack } from '../../types';
+import {
   LayoutDashboard,
   Trophy,
   Users,
@@ -35,11 +42,27 @@ import {
   CreditCard,
   Clock,
   Volume2,
-  VolumeX
+  VolumeX,
+  SlidersHorizontal
 } from 'lucide-react';
 
 type SchoolTab = 'overview' | 'publishing' | 'materials' | 'students';
-type SchoolSheet = 'accreditation' | 'school-code' | 'league' | null;
+type SchoolSheet = 'accreditation' | 'school-code' | 'league' | 'curriculum' | null;
+
+const CURRICULUM_TOGGLEABLE_CORE_SUBJECTS = [
+  'Livestock Farming',
+  'Citizenship and Heritage Studies (CHS)',
+  'Digital Technologies',
+  'Social and Citizenship Studies',
+  'Civic Education',
+  'Social Studies (SOS)',
+  'Computer Studies',
+  'Data Processing',
+  'Agricultural Science',
+  'Further Mathematics',
+  'History',
+  'Home Economics'
+];
 
 export const SchoolAdminPortal: React.FC = () => {
   const {
@@ -56,6 +79,8 @@ export const SchoolAdminPortal: React.FC = () => {
     schoolLiveRostersByCode,
     ensureAdminSchoolCode,
     subscribeSchoolAdmin,
+    schoolCurriculumSettings,
+    updateSchoolCurriculumSettings,
     pendingPortalTab,
     clearPendingPortalTab
   } = useApp();
@@ -166,6 +191,86 @@ export const SchoolAdminPortal: React.FC = () => {
     plan: string;
     expiresAt: string;
   } | null>(null);
+
+  // 2025 NERDC Curriculum & Trade Electives Draft States
+  const [draftTrack, setDraftTrack] = useState<SchoolCurriculumTrack>('both');
+  const [draftOptionalTrades, setDraftOptionalTrades] = useState<string[]>([]);
+  const [draftHiddenSubjects, setDraftHiddenSubjects] = useState<string[]>([]);
+  const [isSavingCurriculum, setIsSavingCurriculum] = useState<boolean>(false);
+  const [curriculumFeedback, setCurriculumFeedback] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!schoolCurriculumSettings) {
+      setDraftTrack('both');
+      setDraftOptionalTrades([]);
+      setDraftHiddenSubjects([]);
+      return;
+    }
+    setDraftTrack(schoolCurriculumSettings.curriculumTrack || 'both');
+    setDraftOptionalTrades(schoolCurriculumSettings.enabledOptionalSubjects || []);
+    setDraftHiddenSubjects(schoolCurriculumSettings.hiddenSubjects || []);
+  }, [schoolCurriculumSettings]);
+
+  const handleToggleDraftTrade = (tradeName: string) => {
+    playSound.tileTap();
+    setCurriculumFeedback(null);
+    setDraftOptionalTrades(prev =>
+      prev.includes(tradeName) ? prev.filter(s => s !== tradeName) : [...prev, tradeName]
+    );
+  };
+
+  const handleToggleDraftHiddenSubject = (subjectName: string) => {
+    playSound.tileTap();
+    setCurriculumFeedback(null);
+    setDraftHiddenSubjects(prev =>
+      prev.includes(subjectName) ? prev.filter(s => s !== subjectName) : [...prev, subjectName]
+    );
+  };
+
+  const handleSaveCurriculumSettings = async () => {
+    if (!adminSchoolCode || adminSchoolCode.length < 4) {
+      playSound.buzz();
+      setCurriculumFeedback({
+        type: 'error',
+        text: 'An active School Code is required before saving curriculum preferences.'
+      });
+      return;
+    }
+    setIsSavingCurriculum(true);
+    setCurriculumFeedback(null);
+    const result = await updateSchoolCurriculumSettings({
+      schoolCode: adminSchoolCode,
+      curriculumTrack: draftTrack,
+      enabledOptionalSubjects: draftOptionalTrades,
+      hiddenSubjects: draftHiddenSubjects
+    });
+    setIsSavingCurriculum(false);
+    if (!result.success) {
+      playSound.buzz();
+      setCurriculumFeedback({
+        type: 'error',
+        text: result.error || 'Could not save school curriculum settings.'
+      });
+      return;
+    }
+    playSound.correct();
+    if (result.syncedToCloud) {
+      setCurriculumFeedback({
+        type: 'success',
+        text: `Saved & synced live for students linked to ${adminSchoolCode}.`
+      });
+    } else {
+      setCurriculumFeedback({
+        type: 'warning',
+        text:
+          result.error ||
+          `Saved on this device for ${adminSchoolCode}. Sign in with the owning School Admin account to sync across student devices.`
+      });
+    }
+  };
 
   // Staggered audio pop cascade
   useEffect(() => {
@@ -809,6 +914,48 @@ export const SchoolAdminPortal: React.FC = () => {
               </motion.div>
             </div>
 
+            {/* FULL-WIDTH BENTO TILE: 2025 NERDC CURRICULUM & TRADE SUBJECTS */}
+            <motion.div
+              variants={tileVariants}
+              whileHover={{ scale: 1.015 }}
+              whileTap={{ scale: 0.985 }}
+              onClick={() => {
+                playSound.tileTap();
+                setCurriculumFeedback(null);
+                setActiveSheet('curriculum');
+              }}
+              className="rounded-3xl p-4 bg-[#14203D] border-2 border-emerald-500/50 hover:border-emerald-400 shadow-xl cursor-pointer select-none group"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center text-emerald-400 shrink-0">
+                    <SlidersHorizontal className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-sm font-black text-white tracking-tight">
+                        2025 NERDC Curriculum &amp; Trade Subjects
+                      </h3>
+                      <span className="text-[10px] font-black text-emerald-300 bg-emerald-950/80 px-2 py-0.5 rounded-lg border border-emerald-700/50">
+                        {(schoolCurriculumSettings?.enabledOptionalSubjects?.length || 0)} Trades Active
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 mt-0.5 truncate">
+                      Track:{' '}
+                      {(schoolCurriculumSettings?.curriculumTrack || 'both') === 'nerdc_2025'
+                        ? '2025 NERDC Focus'
+                        : (schoolCurriculumSettings?.curriculumTrack || 'both') === 'legacy'
+                        ? 'Traditional Track'
+                        : 'Both Side-by-Side'}{' '}
+                      · Livestock Farming, CHS, Digital Tech &amp; Vocational Trades
+                    </p>
+                  </div>
+                </div>
+
+                <ArrowRight className="w-5 h-5 text-emerald-400 group-hover:translate-x-1 transition-transform shrink-0" />
+              </div>
+            </motion.div>
+
             {/* FULL-WIDTH BENTO TILE: PUBLISHING STUDIO LAUNCHER */}
             <motion.div
               variants={tileVariants}
@@ -927,16 +1074,14 @@ export const SchoolAdminPortal: React.FC = () => {
                     onChange={e => setSubject(e.target.value)}
                     className="w-full bg-[#0D1527] border-2 border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#84CC16]"
                   >
-                    <option value="Mathematics">General Mathematics</option>
-                    <option value="English Language">English Language</option>
-                    <option value="Physics">Physics</option>
-                    <option value="Chemistry">Chemistry</option>
-                    <option value="Biology">Biology</option>
-                    <option value="Economics">Economics</option>
-                    <option value="Civic Education">Civic Education</option>
-                    <option value="Further Mathematics">Further Mathematics</option>
-                    <option value="Government">Government</option>
-                    <option value="Basic Science">Basic Science</option>
+                    {ALL_PUBLISHABLE_SECONDARY_SUBJECTS.map(subName => {
+                      const tag = getSubjectCurriculumTag(subName);
+                      return (
+                        <option key={subName} value={subName}>
+                          {tag ? `${subName} (${tag})` : subName}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -1844,6 +1989,197 @@ export const SchoolAdminPortal: React.FC = () => {
                       );
                     })}
                   </div>
+                </>
+              )}
+
+              {/* SHEET 4: 2025 NERDC CURRICULUM TRACK & OPTIONAL TRADE SUBJECTS */}
+              {activeSheet === 'curriculum' && (
+                <>
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-xl bg-emerald-500/20 border border-emerald-500/50 text-emerald-400">
+                        <SlidersHorizontal className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-black text-white">
+                          2025 NERDC Curriculum &amp; Trade Subjects
+                        </h3>
+                        <span className="text-[11px] text-slate-400">
+                          School Code:{' '}
+                          <strong className="font-mono text-[#84CC16]">
+                            {adminSchoolCode || 'NOT SET'}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound.tileTap();
+                        setActiveSheet(null);
+                      }}
+                      className="p-1.5 rounded-xl bg-[#14203D] text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Curriculum Track Selector */}
+                  <div className="space-y-2">
+                    <label className="text-[11px] font-black uppercase tracking-wider text-slate-300 block">
+                      Curriculum Compatibility Track:
+                    </label>
+                    <div className="grid grid-cols-1 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'both' as SchoolCurriculumTrack,
+                            title: 'Both Side-by-Side (Recommended)',
+                            desc: 'Shows Livestock Farming, CHS, Digital Technologies & Social and Citizenship Studies alongside Civic Education, Social Studies & Data Processing.'
+                          },
+                          {
+                            id: 'nerdc_2025' as SchoolCurriculumTrack,
+                            title: '2025 NERDC Focus',
+                            desc: 'Shows the new 2025 NERDC subjects (CHS, Digital Technologies, Social & Citizenship Studies, Livestock Farming) and hides older duplicate names.'
+                          },
+                          {
+                            id: 'legacy' as SchoolCurriculumTrack,
+                            title: 'Traditional WAEC / BECE Track',
+                            desc: 'Keeps Civic Education, Social Studies (SOS), Computer Studies & Data Processing while hiding the 2025 NERDC replacements.'
+                          }
+                        ] as const
+                      ).map(opt => {
+                        const isSelected = draftTrack === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              playSound.tileTap();
+                              setCurriculumFeedback(null);
+                              setDraftTrack(opt.id);
+                            }}
+                            className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-950/60 border-[#84CC16] text-white'
+                                : 'bg-[#14203D] border-slate-800 text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-black">{opt.title}</span>
+                              {isSelected && <CheckCircle2 className="w-4 h-4 text-[#84CC16] shrink-0" />}
+                            </div>
+                            <p className="text-[11px] text-slate-300 mt-1 leading-snug">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 5 Optional 2025 NERDC Trade Subjects */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-black uppercase tracking-wider text-slate-300">
+                        Optional 2025 NERDC Trade Electives ({draftOptionalTrades.length} Enabled)
+                      </label>
+                    </div>
+                    <div className="space-y-2">
+                      {NERDC_2025_OPTIONAL_TRADES.map(trade => {
+                        const enabled = draftOptionalTrades.includes(trade);
+                        const meta = NERDC_2025_OPTIONAL_TRADE_META[trade];
+                        return (
+                          <button
+                            key={trade}
+                            type="button"
+                            onClick={() => handleToggleDraftTrade(trade)}
+                            className={`w-full p-3 rounded-2xl border-2 text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
+                              enabled
+                                ? 'bg-[#12241D] border-emerald-500 text-white'
+                                : 'bg-[#14203D] border-slate-800 text-slate-300 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-black text-white">{trade}</div>
+                              {meta && (
+                                <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                                  {meta.description}
+                                </p>
+                              )}
+                            </div>
+                            <span
+                              className={`text-[10px] font-black px-2 py-1 rounded-lg shrink-0 ${
+                                enabled
+                                  ? 'bg-[#84CC16] text-slate-950'
+                                  : 'bg-[#0D1527] text-slate-400 border border-slate-700'
+                              }`}
+                            >
+                              {enabled ? 'Enabled' : 'Off'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Subject Visibility Overrides */}
+                  <div className="space-y-2 pt-1">
+                    <label className="text-[11px] font-black uppercase tracking-wider text-slate-300 block">
+                      Subject Visibility Overrides (Tap to Hide / Show)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {CURRICULUM_TOGGLEABLE_CORE_SUBJECTS.map(subName => {
+                        const isHidden = draftHiddenSubjects.includes(subName);
+                        return (
+                          <button
+                            key={subName}
+                            type="button"
+                            onClick={() => handleToggleDraftHiddenSubject(subName)}
+                            className={`px-2.5 py-2 rounded-xl border text-left text-[11px] font-bold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
+                              isHidden
+                                ? 'bg-[#0D1527] border-rose-500/50 text-slate-400 line-through'
+                                : 'bg-[#14203D] border-slate-700 text-slate-100 hover:border-slate-500'
+                            }`}
+                          >
+                            <span className="truncate">{subName}</span>
+                            <span
+                              className={`text-[9px] font-black shrink-0 ${
+                                isHidden ? 'text-rose-400' : 'text-emerald-400'
+                              }`}
+                            >
+                              {isHidden ? 'Hidden' : 'Shown'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {curriculumFeedback && (
+                    <div
+                      className={`p-3 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+                        curriculumFeedback.type === 'success'
+                          ? 'bg-emerald-950/70 border-emerald-600/60 text-emerald-200'
+                          : curriculumFeedback.type === 'warning'
+                          ? 'bg-amber-950/70 border-amber-600/60 text-amber-200'
+                          : 'bg-rose-950/70 border-rose-600/60 text-rose-200'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>{curriculumFeedback.text}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleSaveCurriculumSettings}
+                    disabled={isSavingCurriculum}
+                    className="w-full py-3 px-4 rounded-2xl bg-[#84CC16] hover:bg-[#A3E635] text-slate-950 text-xs font-black flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-60"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {isSavingCurriculum ? 'Saving Curriculum...' : 'Save School Curriculum'}
+                    </span>
+                  </button>
                 </>
               )}
             </motion.div>

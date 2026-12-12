@@ -63,6 +63,7 @@ import { SS3_FURTHER_MATH_TOPICS } from './ss3FurtherMathData';
 import { SS3_GEOGRAPHY_TOPICS } from './ss3GeographyData';
 import { SS3_LITERATURE_TOPICS } from './ss3LiteratureData';
 import { SS3_CRS_TOPICS } from './ss3CRSData';
+import { NERDC_2025_TOPICS } from './nerdc2025TopicsData';
 export { JSS1_ENGLISH_TOPICS } from './jss1EnglishData';
 export { JSS2_ENGLISH_TOPICS } from './jss2EnglishData';
 export { JSS3_MATH_TOPICS } from './jss3MathData';
@@ -129,6 +130,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
   'JSS 1': [
     'Mathematics',
     'English Language',
+    'Livestock Farming',
+    'Digital Technologies',
+    'Social and Citizenship Studies',
     'Agricultural Science',
     'Basic Science',
     'Basic Technology',
@@ -146,6 +150,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
   'JSS 2': [
     'Mathematics',
     'English Language',
+    'Livestock Farming',
+    'Digital Technologies',
+    'Social and Citizenship Studies',
     'Agricultural Science',
     'Basic Science',
     'Basic Technology',
@@ -163,6 +170,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
   'JSS 3': [
     'Mathematics',
     'English Language',
+    'Livestock Farming',
+    'Digital Technologies',
+    'Social and Citizenship Studies',
     'Agricultural Science',
     'Basic Science',
     'Basic Technology',
@@ -181,6 +191,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
     Science: [
       'Mathematics',
       'English Language',
+      'Citizenship and Heritage Studies (CHS)',
+      'Digital Technologies',
+      'Livestock Farming',
       'Agricultural Science',
       'Biology',
       'Physics',
@@ -195,6 +208,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
     'Non-Science': [
       'Mathematics',
       'English Language',
+      'Citizenship and Heritage Studies (CHS)',
+      'Digital Technologies',
+      'Livestock Farming',
       'Commerce',
       'Data Processing',
       'Christian Religious Studies (CRS)',
@@ -208,6 +224,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
     Science: [
       'Mathematics',
       'English Language',
+      'Citizenship and Heritage Studies (CHS)',
+      'Digital Technologies',
+      'Livestock Farming',
       'Agricultural Science',
       'Biology',
       'Physics',
@@ -221,6 +240,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
     'Non-Science': [
       'Mathematics',
       'English Language',
+      'Citizenship and Heritage Studies (CHS)',
+      'Digital Technologies',
+      'Livestock Farming',
       'Commerce',
       'Data Processing',
       'Christian Religious Studies (CRS)',
@@ -234,6 +256,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
     Science: [
       'Mathematics',
       'English Language',
+      'Citizenship and Heritage Studies (CHS)',
+      'Digital Technologies',
+      'Livestock Farming',
       'Agricultural Science',
       'Biology',
       'Physics',
@@ -247,6 +272,9 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
     'Non-Science': [
       'Mathematics',
       'English Language',
+      'Citizenship and Heritage Studies (CHS)',
+      'Digital Technologies',
+      'Livestock Farming',
       'Commerce',
       'Data Processing',
       'Christian Religious Studies (CRS)',
@@ -259,6 +287,7 @@ export const OFFICIAL_SUBJECTS_BY_CLASS = {
 };
 
 export const NIGERIAN_CURRICULUM_TOPICS: CurriculumTopic[] = [
+  ...NERDC_2025_TOPICS,
   ...JSS1_SECOND_TERM_TOPICS,
   ...JSS1_REMAINING_SUBJECTS_TOPICS,
   ...JSS2_SECOND_TERM_TOPICS,
@@ -708,11 +737,24 @@ export function getOfficialSubjectsForClass(classLevel: string, stream?: string)
 
 export function get12WeekTopicsForDrill(classLevel: string, term: string, subject: string): string[] {
   const normSubject = subject.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const matched = NIGERIAN_CURRICULUM_TOPICS.filter(
-    t => t.classLevel === classLevel &&
-         (t.term === term || (!term && t.term === '2nd Term')) &&
-         t.subject.toLowerCase().replace(/[^a-z0-9]/g, '').includes(normSubject.slice(0, 5))
+  const matchesTermAndClass = (t: CurriculumTopic) =>
+    t.classLevel === classLevel && (t.term === term || (!term && t.term === '2nd Term'));
+
+  const exactMatched = NIGERIAN_CURRICULUM_TOPICS.filter(
+    t =>
+      matchesTermAndClass(t) &&
+      t.subject.toLowerCase().replace(/[^a-z0-9]/g, '') === normSubject
   );
+
+  const matched =
+    exactMatched.length > 0
+      ? exactMatched
+      : NIGERIAN_CURRICULUM_TOPICS.filter(
+          t =>
+            matchesTermAndClass(t) &&
+            t.subject.toLowerCase().replace(/[^a-z0-9]/g, '').includes(normSubject.slice(0, 5))
+        );
+
   if (matched.length > 0) {
     const sorted = [...matched].sort((a, b) => a.weekNumber - b.weekNumber);
     return sorted.map(t => `Week ${t.weekNumber}: ${t.topicTitle}`);

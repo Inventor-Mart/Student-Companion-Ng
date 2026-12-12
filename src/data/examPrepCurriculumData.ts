@@ -11,8 +11,11 @@ export const SECONDARY_SUBJECT_CATALOG: Record<string, string[]> = {
     'Basic Science',
     'Basic Technology',
     'Social Studies',
+    'Social and Citizenship Studies',
     'Civic Education',
     'Agricultural Science',
+    'Livestock Farming',
+    'Digital Technologies',
     'Business Studies'
   ],
   'Science': [
@@ -23,6 +26,9 @@ export const SECONDARY_SUBJECT_CATALOG: Record<string, string[]> = {
     'Biology',
     'Further Mathematics',
     'Agricultural Science',
+    'Livestock Farming',
+    'Digital Technologies',
+    'Citizenship and Heritage Studies (CHS)',
     'Technical Drawing'
   ],
   'Non-Science': [
@@ -30,6 +36,9 @@ export const SECONDARY_SUBJECT_CATALOG: Record<string, string[]> = {
     'English Language',
     'Economics',
     'Government',
+    'Citizenship and Heritage Studies (CHS)',
+    'Digital Technologies',
+    'Livestock Farming',
     'Literature in English',
     'Financial Accounting',
     'Commerce',

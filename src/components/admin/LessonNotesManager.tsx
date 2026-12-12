@@ -26,6 +26,7 @@ import {
   NIGERIAN_CURRICULUM_TOPICS,
   OFFICIAL_SUBJECTS_BY_CLASS
 } from '../../data/curriculumData';
+import { NERDC_2025_OPTIONAL_TRADES } from '../../data/nerdc2025Catalog';
 import {
   AcademicStream,
   AdminLessonNote,
@@ -172,16 +173,19 @@ export const LessonNotesManager: React.FC<LessonNotesManagerProps> = ({ onBack }
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Available subjects for selected class & stream
+  // Available subjects for selected class & stream (including 2025 NERDC optional trades)
   const availableSubjects = useMemo(() => {
+    const trades = [...NERDC_2025_OPTIONAL_TRADES];
     if (classLevel.startsWith('JSS')) {
-      return OFFICIAL_SUBJECTS_BY_CLASS[classLevel as 'JSS 1' | 'JSS 2' | 'JSS 3'] || [];
+      return Array.from(
+        new Set([...(OFFICIAL_SUBJECTS_BY_CLASS[classLevel as 'JSS 1' | 'JSS 2' | 'JSS 3'] || []), ...trades])
+      );
     }
     const senior = OFFICIAL_SUBJECTS_BY_CLASS[classLevel as 'SS 1' | 'SS 2' | 'SS 3'];
-    if (!senior) return ['Mathematics', 'English Language'];
-    if (stream === 'Science') return senior.Science;
-    if (stream === 'Non-Science') return senior['Non-Science'];
-    return Array.from(new Set([...senior.Science, ...senior['Non-Science']]));
+    if (!senior) return ['Mathematics', 'English Language', ...trades];
+    if (stream === 'Science') return Array.from(new Set([...senior.Science, ...trades]));
+    if (stream === 'Non-Science') return Array.from(new Set([...senior['Non-Science'], ...trades]));
+    return Array.from(new Set([...senior.Science, ...senior['Non-Science'], ...trades]));
   }, [classLevel, stream]);
 
   const effectiveSubject =
@@ -190,9 +194,12 @@ export const LessonNotesManager: React.FC<LessonNotesManagerProps> = ({ onBack }
   const handleClassChange = (nextClass: SecondaryClassLevel) => {
     setClassLevel(nextClass);
     setEditingNoteId(null);
+    const trades = [...NERDC_2025_OPTIONAL_TRADES];
     if (nextClass.startsWith('JSS')) {
       setStream('Junior');
-      const jssSubjects = OFFICIAL_SUBJECTS_BY_CLASS[nextClass as 'JSS 1' | 'JSS 2' | 'JSS 3'] || [];
+      const jssSubjects = Array.from(
+        new Set([...(OFFICIAL_SUBJECTS_BY_CLASS[nextClass as 'JSS 1' | 'JSS 2' | 'JSS 3'] || []), ...trades])
+      );
       if (selectedSubject !== '__CUSTOM__' && !jssSubjects.includes(selectedSubject)) {
         setSelectedSubject(jssSubjects[0] || 'Mathematics');
       }
@@ -200,12 +207,16 @@ export const LessonNotesManager: React.FC<LessonNotesManagerProps> = ({ onBack }
       const nextStream: AdminLessonNoteStream = stream === 'Junior' ? 'Science' : stream;
       setStream(nextStream);
       const senior = OFFICIAL_SUBJECTS_BY_CLASS[nextClass as 'SS 1' | 'SS 2' | 'SS 3'];
-      const pool =
-        nextStream === 'Non-Science'
-          ? senior['Non-Science']
-          : nextStream === 'All'
-          ? Array.from(new Set([...senior.Science, ...senior['Non-Science']]))
-          : senior.Science;
+      const pool = Array.from(
+        new Set([
+          ...(nextStream === 'Non-Science'
+            ? senior['Non-Science']
+            : nextStream === 'All'
+            ? [...senior.Science, ...senior['Non-Science']]
+            : senior.Science),
+          ...trades
+        ])
+      );
       if (selectedSubject !== '__CUSTOM__' && !pool.includes(selectedSubject)) {
         setSelectedSubject(pool[0] || 'Mathematics');
       }
@@ -304,16 +315,19 @@ export const LessonNotesManager: React.FC<LessonNotesManagerProps> = ({ onBack }
     if (source.subject) {
       const targetCls = source.classLevel || classLevel;
       const targetStream = source.stream || stream;
-      const officialPool = targetCls.startsWith('JSS')
-        ? OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'JSS 1' | 'JSS 2' | 'JSS 3']
-        : targetStream === 'Non-Science'
-        ? OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'SS 1' | 'SS 2' | 'SS 3']['Non-Science']
-        : Array.from(
-            new Set([
-              ...OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'SS 1' | 'SS 2' | 'SS 3'].Science,
-              ...OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'SS 1' | 'SS 2' | 'SS 3']['Non-Science']
-            ])
-          );
+      const officialPool = Array.from(
+        new Set([
+          ...(targetCls.startsWith('JSS')
+            ? OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'JSS 1' | 'JSS 2' | 'JSS 3']
+            : targetStream === 'Non-Science'
+            ? OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'SS 1' | 'SS 2' | 'SS 3']['Non-Science']
+            : [
+                ...OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'SS 1' | 'SS 2' | 'SS 3'].Science,
+                ...OFFICIAL_SUBJECTS_BY_CLASS[targetCls as 'SS 1' | 'SS 2' | 'SS 3']['Non-Science']
+              ]),
+          ...NERDC_2025_OPTIONAL_TRADES
+        ])
+      );
       if (officialPool.includes(source.subject)) {
         setSelectedSubject(source.subject);
         setCustomSubject('');

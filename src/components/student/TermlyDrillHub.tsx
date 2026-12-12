@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CBTExam } from '../../types';
 import { getOfficialSubjectsForClass, get12WeekTopicsForDrill } from '../../data/curriculumData';
+import { applySchoolCurriculumToSubjectList } from '../../data/nerdc2025Catalog';
 import { db } from '../../lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import {
@@ -102,7 +103,8 @@ export const TermlyDrillHub: React.FC<TermlyDrillHubProps> = ({ onStartExam, onO
     isSubjectExamUnlocked,
     isFeatureEnabled,
     getPausedFeatureMessage,
-    openPausedFeatureNotice
+    openPausedFeatureNotice,
+    schoolCurriculumSettings
   } = useApp();
 
   const isTermlyDrillPaused = !isFeatureEnabled('termlyDrill');
@@ -154,10 +156,18 @@ export const TermlyDrillHub: React.FC<TermlyDrillHubProps> = ({ onStartExam, onO
     }
   }, [selectedClass, hasCertificateOption, drillMode]);
 
-  // 1. Get official subjects offered in that specific class
+  // 1. Get official subjects offered in that specific class (honoring school 2025 NERDC settings)
   const classSubjects = useMemo(() => {
-    return getOfficialSubjectsForClass(selectedClass, student?.stream);
-  }, [selectedClass, student?.stream]);
+    const rawSubjects = getOfficialSubjectsForClass(selectedClass, student?.stream);
+    const defaultStream = selectedClass.startsWith('JSS') ? 'Junior' : (student?.stream || 'Science');
+    const filtered = applySchoolCurriculumToSubjectList(
+      rawSubjects.map(s => ({ subject: s, stream: defaultStream })),
+      selectedClass,
+      schoolCurriculumSettings,
+      true
+    );
+    return filtered.map(item => item.subject);
+  }, [selectedClass, student?.stream, schoolCurriculumSettings]);
 
   // Keep selectedSubject valid when class changes
   useEffect(() => {

@@ -51,6 +51,7 @@ import { SS2MathDiagram, SS2MathDiagramType } from './SS2MathDiagram';
 import { SS2EnglishDiagram, SS2EnglishDiagramType } from './SS2EnglishDiagram';
 import { SS3MathDiagram, SS3MathDiagramType } from './SS3MathDiagram';
 import { SS3EnglishDiagram, SS3EnglishDiagramType } from './SS3EnglishDiagram';
+import { Nerdc2025Diagram, Nerdc2025DiagramType } from './Nerdc2025Diagram';
 
 type AnyDiagramType =
   | BiologicalDiagramType
@@ -70,7 +71,8 @@ type AnyDiagramType =
   | SS2MathDiagramType
   | SS2EnglishDiagramType
   | SS3MathDiagramType
-  | SS3EnglishDiagramType;
+  | SS3EnglishDiagramType
+  | Nerdc2025DiagramType;
 
 interface DivisionStep {
   dividend: string;
@@ -1275,6 +1277,18 @@ export const LessonNoteReader: React.FC = () => {
                 'english-advanced-sentence-synthesis'
               ];
 
+              const nerdc2025DiagramTypes: Nerdc2025DiagramType[] = [
+                'livestock-brooder-zones',
+                'livestock-ruminant-stomach',
+                'chs-heritage-timeline',
+                'digital-tech-logic-flow',
+                'solar-pv-offgrid-wiring',
+                'gsm-pcb-diagnostics',
+                'fashion-pattern-seam',
+                'beauty-salon-sterilization',
+                'horticulture-drip-graft'
+              ];
+
               if (chemicalDiagramTypes.includes(block.diagramType as ChemicalDiagramType)) {
                 return (
                   <ChemicalDiagram key={idx} type={block.diagramType as ChemicalDiagramType} />
@@ -1353,6 +1367,11 @@ export const LessonNoteReader: React.FC = () => {
               if (ss3EnglishDiagramTypes.includes(block.diagramType as SS3EnglishDiagramType)) {
                 return (
                   <SS3EnglishDiagram key={idx} type={block.diagramType as SS3EnglishDiagramType} />
+                );
+              }
+              if (nerdc2025DiagramTypes.includes(block.diagramType as Nerdc2025DiagramType)) {
+                return (
+                  <Nerdc2025Diagram key={idx} type={block.diagramType as Nerdc2025DiagramType} />
                 );
               }
               return (

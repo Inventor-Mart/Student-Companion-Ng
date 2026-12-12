@@ -12,9 +12,13 @@ import {
   Layers,
   Palette,
   Scale,
+  Scissors,
+  Smartphone,
   Sparkles,
   Sprout,
+  Sun,
   Utensils,
+  Wheat,
   Wrench,
   type LucideIcon
 } from 'lucide-react';
@@ -158,14 +162,41 @@ export function getSubjectVisualTheme(subjectName: string): SubjectVisualTheme {
   if (key.includes('biology')) {
     return { id: 'emerald', ...THEME_PRESETS.emerald, icon: Dna };
   }
+  if (key.includes('livestock')) {
+    return { id: 'amber', ...THEME_PRESETS.amber, category: '2025 NERDC Trade', icon: Wheat };
+  }
+  if (key.includes('horticulture') || key.includes('crop production')) {
+    return { id: 'emerald', ...THEME_PRESETS.emerald, category: '2025 NERDC Trade', icon: Sprout };
+  }
   if (key.includes('agric')) {
     return { id: 'emerald', ...THEME_PRESETS.emerald, icon: Sprout };
+  }
+  if (key.includes('digital tech')) {
+    return { id: 'violet', ...THEME_PRESETS.violet, category: '2025 NERDC Core', icon: Cpu };
+  }
+  if (key.includes('gsm') || key.includes('computer hardware')) {
+    return { id: 'cyan', ...THEME_PRESETS.cyan, category: '2025 NERDC Trade', icon: Smartphone };
+  }
+  if (key.includes('solar')) {
+    return { id: 'amber', ...THEME_PRESETS.amber, category: '2025 NERDC Trade', icon: Sun };
+  }
+  if (key.includes('fashion') || key.includes('garment')) {
+    return { id: 'rose', ...THEME_PRESETS.rose, category: '2025 NERDC Trade', icon: Scissors };
+  }
+  if (key.includes('beauty') || key.includes('cosmetology')) {
+    return { id: 'fuchsia', ...THEME_PRESETS.fuchsia, category: '2025 NERDC Trade', icon: Sparkles };
   }
   if (key.includes('computer') || key.includes('data processing')) {
     return { id: 'violet', ...THEME_PRESETS.violet, icon: Cpu };
   }
   if (key.includes('basic tech')) {
     return { id: 'cyan', ...THEME_PRESETS.cyan, icon: Wrench };
+  }
+  if (key.includes('citizenship and heritage') || key.includes('(chs)')) {
+    return { id: 'amber', ...THEME_PRESETS.amber, category: '2025 NERDC Core', icon: Landmark };
+  }
+  if (key.includes('social and citizenship')) {
+    return { id: 'teal', ...THEME_PRESETS.teal, category: '2025 NERDC Core', icon: Globe2 };
   }
   if (key.includes('civic') || key.includes('government')) {
     return { id: 'amber', ...THEME_PRESETS.amber, icon: Scale };
