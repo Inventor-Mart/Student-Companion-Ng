@@ -90,7 +90,7 @@ export const KGPrimaryLMSWorkspace: React.FC<KGPrimaryLMSWorkspaceProps> = ({
   const [isAddChildModalOpen, setIsAddChildModalOpen] = useState(false);
   const [newChildName, setNewChildName] = useState('');
   const [newChildClass, setNewChildClass] = useState('Primary 2');
-  const [newChildZoneId, setNewChildZoneId] = useState('comm_egbaen_market');
+  const [newChildZoneId, setNewChildZoneId] = useState('egbaen_market_core');
   const [newChildSubjects, setNewChildSubjects] = useState('Mathematics, Phonics');
 
   // Report Issue Modal
@@ -130,7 +130,7 @@ export const KGPrimaryLMSWorkspace: React.FC<KGPrimaryLMSWorkspaceProps> = ({
     return () => { isMounted = false; };
   }, [activeChild?.id, activeParentUserId]);
 
-  const activeZone = getZoneById(activeChild?.zoneId || 'comm_egbaen_market');
+  const activeZone = getZoneById(activeChild?.zoneId || 'egbaen_market_core');
   const isCommunityZone = (activeChild?.zoneTier || activeZone?.zone_tier) === 'COMMUNITY_ZONE';
 
   // Live active booking for the child from real tutorBookings

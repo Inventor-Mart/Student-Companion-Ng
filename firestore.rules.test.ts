@@ -133,7 +133,9 @@ test('Dirty Dozen #1: Global default-deny safety net and zero unauthenticated ac
     'match /wallets/{userId}',
     'match /parentWallets/{userId}',
     'match /tutorBookings/{bookingId}',
+    'match /chats/{chatId}',
     'match /chats/{chatId}/messages/{messageId}',
+    'match /forum_reports/{reportId}',
     'match /growthPartners/{partnerId}',
     'match /referrals/{referralId}',
     'match /partnerWallets/{partnerId}',
@@ -381,6 +383,7 @@ test('Dirty Dozen #11: Path poisoning & Denial-of-Wallet payload size guards enf
   // Check mandatory size bounds on high-volume user-submitted text fields
   const chatFn = normalizeRulesText(extractHelperFn(rulesSource, 'isValidChatMessage'));
   assert.ok(chatFn.includes('data.text.size() <= 2000'));
+  assert.ok(chatFn.includes("'parent'") && chatFn.includes("'student'") && chatFn.includes("'tutor'"));
 
   const forumMsgFn = normalizeRulesText(extractHelperFn(rulesSource, 'isValidForumMessage'));
   assert.ok(forumMsgFn.includes('data.text.size() <= 1000'));
@@ -419,7 +422,7 @@ test('Dirty Dozen #13: Public tutor catalog isolates PII and restricts writes to
   assert.ok(pubUpdate.includes('incoming().id == existing().id') && pubUpdate.includes('isValidPublicTutorListing(incoming())'));
 
   const helperFn = normalizeRulesText(extractHelperFn(rulesSource, 'isValidPublicTutorListing'));
-  for (const piiField of ["'email'", "'phone'", "'nin'", "'address'", "'landmark'"]) {
+  for (const piiField of ["'email'", "'phone'", "'nin'", "'address'", "'landmark'", "'houseNumber'", "'streetName'"]) {
     assert.ok(!helperFn.includes(piiField), `isValidPublicTutorListing must NOT permit PII field ${piiField}`);
   }
 });

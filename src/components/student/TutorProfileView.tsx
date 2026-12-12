@@ -35,7 +35,7 @@ export const TutorProfileView: React.FC<TutorProfileViewProps> = ({
   onBack,
   onBookSession
 }) => {
-  const { setActiveTutorChatId, setCurrentRole } = useApp();
+  const { openTutorChat } = useApp();
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timetable' | 'curriculum' | 'reviews'>('overview');
   const [selectedDayFilter, setSelectedDayFilter] = useState<string>('All');
@@ -60,8 +60,12 @@ export const TutorProfileView: React.FC<TutorProfileViewProps> = ({
   };
 
   const handleOpenChat = () => {
-    setActiveTutorChatId(tutor.id);
-    setCurrentRole('tutor');
+    openTutorChat(tutor.id, {
+      tutorName: tutor.name,
+      avatarUrl: tutor.avatarUrl,
+      subjects: tutor.subjects,
+      location: tutor.zoneName || tutor.location
+    });
   };
 
   return (

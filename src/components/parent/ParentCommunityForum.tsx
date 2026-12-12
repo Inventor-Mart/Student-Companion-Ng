@@ -1,8 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ForumMessage, ForumReport } from '../../types';
 import {
   INITIAL_FORUM_CHANNELS,
+  mergeForumMessages,
+  normalizeForumChannelId,
   getStoredForumMessages,
   saveStoredForumMessages,
   getStoredForumReports,
@@ -10,6 +12,17 @@ import {
 } from '../../data/forumData';
 import { analyzeMessageSecurity } from '../../utils/securityGuard';
 import { playSound } from '../../utils/audioSynthesis';
+import { auth, db, getFirebaseAuthHeaders } from '../../lib/firebase';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where
+} from 'firebase/firestore';
 import { motion } from 'motion/react';
 import {
   MessageSquare,
@@ -33,56 +46,162 @@ export const ParentCommunityForum: React.FC = () => {
 
   // Channels for parents
   const parentChannels = useMemo(() => {
-    return INITIAL_FORUM_CHANNELS.filter(c => c.audience === 'parent');
+    return INITIAL_FORUM_CHANNELS.filter((c) => c.audience === 'parent');
   }, []);
 
-  const [activeChannelId, setActiveChannelId] = useState<string>(parentChannels[0]?.id || 'parent-progress');
+  const [activeChannelId, setActiveChannelId] = useState<string>(
+    parentChannels[0]?.id || 'parent-progress'
+  );
   const [messages, setMessages] = useState<ForumMessage[]>(() => getStoredForumMessages());
   const [inputText, setInputText] = useState('');
   const [inputWarning, setInputWarning] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<ForumMessage | null>(null);
+  const [isSending, setIsSending] = useState(false);
 
   // Reporting modal state
   const [reportingMessage, setReportingMessage] = useState<ForumMessage | null>(null);
   const [reportReason, setReportReason] = useState<ForumReport['reason']>('bullying');
   const [reportSubmitted, setReportSubmitted] = useState(false);
 
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Live Firestore onSnapshot (Firebase Auth) + Authenticated Server Relay (Phone+PIN / Sync)
+  useEffect(() => {
+    let isMounted = true;
+    const targetChannel = normalizeForumChannelId(activeChannelId);
+
+    const fetchChannelFromServer = async () => {
+      try {
+        const headers = await getFirebaseAuthHeaders();
+        const res = await fetch(`/api/forums/messages?channelId=${encodeURIComponent(targetChannel)}`, {
+          headers
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (isMounted && data?.success && Array.isArray(data.messages)) {
+          setMessages((prev) => {
+            const merged = mergeForumMessages(prev, data.messages as ForumMessage[]);
+            saveStoredForumMessages(merged);
+            return merged;
+          });
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    };
+
+    void fetchChannelFromServer();
+
+    let unsubscribeFirestore: (() => void) | undefined;
+    if (auth.currentUser) {
+      const q = query(
+        collection(db, 'forum_messages'),
+        where('channelId', '==', targetChannel),
+        limit(100)
+      );
+      unsubscribeFirestore = onSnapshot(
+        q,
+        (snapshot) => {
+          const remote: ForumMessage[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as ForumMessage;
+            remote.push({
+              ...data,
+              id: data.id || docSnap.id,
+              channelId: normalizeForumChannelId(data.channelId || targetChannel)
+            });
+          });
+          if (isMounted && remote.length > 0) {
+            setMessages((prev) => {
+              const merged = mergeForumMessages(prev, remote);
+              saveStoredForumMessages(merged);
+              return merged;
+            });
+          }
+        },
+        () => {
+          // Graceful fallback to REST relay
+        }
+      );
+    }
+
+    const pollInterval = setInterval(() => {
+      if (!auth.currentUser) {
+        void fetchChannelFromServer();
+      }
+    }, 6000);
+
+    return () => {
+      isMounted = false;
+      if (unsubscribeFirestore) unsubscribeFirestore();
+      clearInterval(pollInterval);
+    };
+  }, [activeChannelId, currentUser?.uid]);
+
   // Filter messages for current active channel
-  const currentChannel = parentChannels.find(c => c.id === activeChannelId) || parentChannels[0];
-  const channelMessages = messages.filter(m => m.channelId === activeChannelId);
+  const currentChannel = parentChannels.find((c) => c.id === activeChannelId) || parentChannels[0];
+  const channelMessages = useMemo(
+    () => messages.filter((m) => normalizeForumChannelId(m.channelId) === activeChannelId),
+    [messages, activeChannelId]
+  );
 
   // Handle reaction toggle
-  const handleToggleReaction = (msgId: string, reactionType: 'thumbsUp' | 'lightbulb' | 'fire' | 'clap') => {
+  const handleToggleReaction = async (
+    msgId: string,
+    reactionType: 'thumbsUp' | 'lightbulb' | 'fire' | 'clap'
+  ) => {
     playSound.tileTap();
     const currentUserId = currentUser?.uid || currentUserProfile?.id || 'current-parent';
-    setMessages(prev => {
-      const updated = prev.map(msg => {
+    let updatedReactionArray: string[] = [];
+
+    setMessages((prev) => {
+      const updated = prev.map((msg) => {
         if (msg.id !== msgId) return msg;
         const currentList = msg.reactions[reactionType] || [];
         const hasReacted = currentList.includes(currentUserId);
-        const updatedList = hasReacted
-          ? currentList.filter(id => id !== currentUserId)
+        updatedReactionArray = hasReacted
+          ? currentList.filter((id) => id !== currentUserId)
           : [...currentList, currentUserId];
 
         return {
           ...msg,
           reactions: {
             ...msg.reactions,
-            [reactionType]: updatedList
+            [reactionType]: updatedReactionArray
           }
         };
       });
       saveStoredForumMessages(updated);
       return updated;
     });
+
+    if (auth.currentUser) {
+      try {
+        await updateDoc(doc(db, 'forum_messages', msgId), {
+          [`reactions.${reactionType}`]: updatedReactionArray
+        });
+      } catch {
+        // Relay handles seed / remote updates
+      }
+    }
+
+    try {
+      const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch('/api/forums/react', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ messageId: msgId, reactionType, actorId: currentUserId })
+      });
+    } catch {
+      // Non-fatal
+    }
   };
 
   // Handle sending a new message
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim()) return;
+    if (!inputText.trim() || isSending) return;
 
-    // Run safety, anti-spam burst, phishing link & profanity screening
     const senderId = currentUser?.uid || currentUserProfile?.id || 'my-parent-id';
     const filterResult = analyzeMessageSecurity(inputText, senderId, {
       userId: senderId,
@@ -98,11 +217,13 @@ export const ParentCommunityForum: React.FC = () => {
 
     playSound.correct();
     setInputWarning(null);
+    setIsSending(true);
 
+    const nowMs = Date.now();
     const newMsg: ForumMessage = {
-      id: `msg-par-${Date.now()}`,
+      id: `msg-par-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       channelId: activeChannelId,
-      senderId: currentUser?.uid || currentUserProfile?.id || 'my-parent-id',
+      senderId,
       senderName: currentUserProfile?.fullName || 'Verified Parent',
       senderRole: 'parent',
       text: filterResult.sanitizedText,
@@ -112,22 +233,45 @@ export const ParentCommunityForum: React.FC = () => {
         fire: [],
         clap: []
       },
-      replyToId: replyingTo?.id,
-      replyToText: replyingTo ? (replyingTo.text.length > 60 ? `${replyingTo.text.slice(0, 60)}...` : replyingTo.text) : undefined,
-      createdAt: 'Just now'
+      ...(replyingTo?.id ? { replyToId: replyingTo.id } : {}),
+      ...(replyingTo
+        ? {
+            replyToText:
+              replyingTo.text.length > 60 ? `${replyingTo.text.slice(0, 60)}...` : replyingTo.text
+          }
+        : {}),
+      createdAt: new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAtMs: nowMs
     };
 
-    setMessages(prev => {
-      const updated = [...prev, newMsg];
+    setMessages((prev) => {
+      const updated = mergeForumMessages(prev, [newMsg]);
       saveStoredForumMessages(updated);
       return updated;
     });
     setInputText('');
     setReplyingTo(null);
+
+    try {
+      if (auth.currentUser) {
+        await setDoc(doc(db, 'forum_messages', newMsg.id), newMsg);
+      }
+      const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch('/api/forums/messages', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(newMsg)
+      });
+    } catch {
+      // Saved cleanly in optimistic state
+    } finally {
+      setIsSending(false);
+      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+    }
   };
 
   // Submit report
-  const handleSubmitReport = () => {
+  const handleSubmitReport = async () => {
     if (!reportingMessage) return;
     playSound.tileTap();
 
@@ -147,6 +291,26 @@ export const ParentCommunityForum: React.FC = () => {
     const existingReports = getStoredForumReports();
     saveStoredForumReports([newReport, ...existingReports]);
 
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'forum_reports', newReport.id), newReport);
+        await updateDoc(doc(db, 'forum_messages', reportingMessage.id), { isReported: true }).catch(() => {});
+      } catch {
+        // Relay handles fallback
+      }
+    }
+
+    try {
+      const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch('/api/forums/reports', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(newReport)
+      });
+    } catch {
+      // Non-fatal
+    }
+
     void submitSecurityReport({
       category: reportReason === 'spam' ? 'spam' : 'abuse',
       suspectIdentifier: reportingMessage.senderName || reportingMessage.senderId,
@@ -154,8 +318,8 @@ export const ParentCommunityForum: React.FC = () => {
       evidenceContext: `parent_forum:${reportingMessage.channelId}`
     });
 
-    setMessages(prev => {
-      const updated = prev.map(m => (m.id === reportingMessage.id ? { ...m, isReported: true } : m));
+    setMessages((prev) => {
+      const updated = prev.map((m) => (m.id === reportingMessage.id ? { ...m, isReported: true } : m));
       saveStoredForumMessages(updated);
       return updated;
     });
@@ -194,7 +358,7 @@ export const ParentCommunityForum: React.FC = () => {
 
         {/* Channel Selector Grid Tabs */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3">
-          {parentChannels.map(ch => {
+          {parentChannels.map((ch) => {
             const isActive = ch.id === activeChannelId;
             return (
               <button
@@ -205,7 +369,7 @@ export const ParentCommunityForum: React.FC = () => {
                   setActiveChannelId(ch.id);
                   setReplyingTo(null);
                 }}
-                className={`flex items-center gap-2 px-3 py-2 rounded-2xl text-xs font-extrabold transition-all cursor-pointer active:scale-97 border ${
+                className={`min-h-[44px] flex items-center gap-2 px-3 py-2 rounded-2xl text-xs font-extrabold transition-all cursor-pointer active:scale-97 border ${
                   isActive
                     ? 'bg-[#84CC16] text-slate-950 border-[#A3E635] shadow-lg shadow-[#84CC16]/25'
                     : 'bg-[#0D1527] text-slate-300 hover:bg-[#18264A] hover:text-white border-slate-800'
@@ -224,7 +388,7 @@ export const ParentCommunityForum: React.FC = () => {
       {/* Channel Purpose Strip */}
       <div className="bg-[#0D1527]/90 px-4 py-2 border-b border-slate-800/80 text-[11px] text-slate-300 flex items-center justify-between shrink-0">
         <span className="truncate">{currentChannel?.description}</span>
-        <span className="text-[10px] text-[#FF5B00] font-black shrink-0 ml-2 uppercase tracking-wider">
+        <span className="text-[10px] text-[#FF5B00] font-black shrink-0 ml-2 uppercase tracking-wider tabular-nums">
           {channelMessages.length} contributions
         </span>
       </div>
@@ -263,7 +427,7 @@ export const ParentCommunityForum: React.FC = () => {
                     <UserCheck className="w-2.5 h-2.5 text-[#FF5B00]" />
                     Verified Parent
                   </span>
-                  <span className="text-slate-400 text-[10px]">· {msg.createdAt}</span>
+                  <span className="text-slate-400 text-[10px] tabular-nums">· {msg.createdAt}</span>
                 </div>
 
                 {/* Reply snippet preview */}
@@ -350,6 +514,7 @@ export const ParentCommunityForum: React.FC = () => {
             );
           })
         )}
+        <div ref={messagesEndRef} />
       </div>
 
       {/* Compose Box (Bottom Fixed Bar) */}
@@ -367,7 +532,7 @@ export const ParentCommunityForum: React.FC = () => {
                 playSound.tileTap();
                 setReplyingTo(null);
               }}
-              className="p-1 hover:text-white rounded text-slate-400 cursor-pointer"
+              className="p-1.5 hover:text-white rounded text-slate-400 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -385,7 +550,7 @@ export const ParentCommunityForum: React.FC = () => {
           <div className="flex-1 relative">
             <textarea
               value={inputText}
-              onChange={e => {
+              onChange={(e) => {
                 setInputText(e.target.value);
                 if (inputWarning) setInputWarning(null);
               }}
@@ -394,15 +559,15 @@ export const ParentCommunityForum: React.FC = () => {
               maxLength={500}
               className="w-full bg-[#14203D] text-xs sm:text-sm text-white px-3.5 py-2.5 rounded-2xl border-2 border-slate-700 focus:outline-none focus:border-[#84CC16] resize-none placeholder-slate-400"
             />
-            <div className="absolute right-3 bottom-2 text-[10px] font-mono text-slate-400">
+            <div className="absolute right-3 bottom-2 text-[10px] font-mono text-slate-400 tabular-nums">
               {inputText.length}/500
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={!inputText.trim()}
-            className="p-3.5 rounded-2xl bg-[#FF5B00] hover:bg-[#e05000] disabled:opacity-40 text-white font-black transition-all shadow-lg shadow-[#FF5B00]/25 cursor-pointer shrink-0 active:scale-95"
+            disabled={!inputText.trim() || isSending}
+            className="min-h-[44px] min-w-[44px] p-3.5 rounded-2xl bg-[#FF5B00] hover:bg-[#e05000] disabled:opacity-40 text-white font-black transition-all shadow-lg shadow-[#FF5B00]/25 cursor-pointer shrink-0 active:scale-95 flex items-center justify-center"
             title="Share with Parents"
           >
             <Send className="w-4 h-4" />
@@ -425,7 +590,7 @@ export const ParentCommunityForum: React.FC = () => {
                   playSound.tileTap();
                   setReportingMessage(null);
                 }}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                className="text-slate-400 hover:text-white p-2 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -453,7 +618,7 @@ export const ParentCommunityForum: React.FC = () => {
                     { id: 'inappropriate', label: 'Inappropriate or Disrespectful' },
                     { id: 'spam', label: 'Commercial Spam or Unsolicited Promotion' },
                     { id: 'bullying', label: 'Harassment or Conflict' }
-                  ].map(item => (
+                  ].map((item) => (
                     <label
                       key={item.id}
                       onClick={() => playSound.tileTap()}
@@ -463,7 +628,7 @@ export const ParentCommunityForum: React.FC = () => {
                         type="radio"
                         name="parentReportReason"
                         checked={reportReason === item.id}
-                        onChange={() => setReportReason(item.id as any)}
+                        onChange={() => setReportReason(item.id as ForumReport['reason'])}
                         className="accent-[#84CC16]"
                       />
                       <span>{item.label}</span>
@@ -478,14 +643,14 @@ export const ParentCommunityForum: React.FC = () => {
                       playSound.tileTap();
                       setReportingMessage(null);
                     }}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                    className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleSubmitReport}
-                    className="flex-1 py-2.5 rounded-xl bg-[#FF5B00] hover:bg-[#e05000] text-white text-xs font-black shadow-md shadow-[#FF5B00]/25 cursor-pointer"
+                    className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-[#FF5B00] hover:bg-[#e05000] text-white text-xs font-black shadow-md shadow-[#FF5B00]/25 cursor-pointer"
                   >
                     Submit Report
                   </button>

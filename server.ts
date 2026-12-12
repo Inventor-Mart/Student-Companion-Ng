@@ -117,6 +117,7 @@ import {
   fsRestQueryEqual
 } from './serverFirestoreRest';
 import { registerDispatchAndPodRoutes } from './serverDispatchPods';
+import { registerChatForumRoutes } from './serverChatForumRoutes';
 
 dotenv.config();
 
@@ -10408,6 +10409,20 @@ app.get('/api/classroom/ice-config', async (req, res) => {
   }
 });
 
+// Register Benin City & Nationwide Smart Dispatch, Neighborhood Study Pods & Voice Concierge routes (dev & prod)
+registerDispatchAndPodRoutes(app, {
+  verifyAdminHmacToken: (tok) => verifyAdminHmacToken(tok).ok,
+  verifyUserSessionToken,
+  getPublicTutorCandidates: async () => (await getPublicTutorsSnapshot()).tutors,
+});
+
+// Register Live Tier-Split Community Forums & 1-on-1 Direct Chat routes (dev & prod)
+registerChatForumRoutes(app, {
+  verifyAdminHmacToken: (tok) => verifyAdminHmacToken(tok),
+  verifyUserSessionToken,
+  verifySuperAdminRequest,
+});
+
 // Vite Middleware for Dev or Static Files for Prod
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -10451,9 +10466,6 @@ async function startServer() {
         ],
       });
     });
-
-    // Register Benin City Two-Tier Smart Dispatch, Neighborhood Study Pods & Voice Concierge routes
-    registerDispatchAndPodRoutes(app, (tok) => verifyAdminHmacToken(tok).ok);
 
     app.use(async (req, res, next) => {
       const handler = cachedViteMiddleware || (await viteReadyPromise);

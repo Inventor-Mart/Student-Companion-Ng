@@ -512,14 +512,20 @@ export function repairAnyTutorRecord<
     return { user, changed: false };
   }
 
-  // 1. Run specific repair if Gladness Okpebho
   const specific = repairSpecificTutorRecord(user);
   const current = specific.user;
   const currentTd = (current.tutorData && typeof current.tutorData === 'object' ? current.tutorData : {}) as Record<string, any>;
 
-  // 2. If tutor does not have a valid zoneId or address/landmark, assign via intelligent matcher
-  if (!currentTd.zoneId || !currentTd.address || !currentTd.landmark) {
-    const zonedTd = assignTutorAppropriateZone(currentTd);
+  const zonedTd = assignTutorAppropriateZone(currentTd);
+  const zoneChanged =
+    zonedTd.zoneId !== currentTd.zoneId ||
+    zonedTd.zoneTier !== currentTd.zoneTier ||
+    zonedTd.houseNumber !== currentTd.houseNumber ||
+    zonedTd.streetName !== currentTd.streetName ||
+    !currentTd.address ||
+    !currentTd.landmark;
+
+  if (zoneChanged) {
     return {
       changed: true,
       user: {

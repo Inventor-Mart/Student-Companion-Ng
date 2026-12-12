@@ -1,5 +1,6 @@
 import type { RegisteredUserProfile, TimetableSlot, Tutor } from '../types';
 import { assignTutorAppropriateZone } from './beninZoneMatcher';
+import { normalizeZoneId } from './zonePricing';
 import { formatPrimaryDegreeSummary, formatTutorLocation } from './nigerianSubjects';
 
 export interface PublicTutorListing {
@@ -74,7 +75,7 @@ export function isEligiblePublicTutorRecord(profile: Partial<RegisteredUserProfi
 /**
  * Projects a tutor account profile onto a strictly zero-PII PublicTutorListing
  * matching the Firestore `isValidPublicTutorListing` security blueprint.
- * Private fields (email, phone, NIN, street address, landmark, wallet data) are omitted.
+ * Private fields (email, phone, NIN, houseNumber, streetName, street address, landmark, wallet data) are omitted.
  */
 export function buildPublicTutorListing(
   profile: Partial<RegisteredUserProfile> & { id: string; fullName: string },
@@ -187,8 +188,9 @@ export function buildPublicTutorListing(
   if (td?.gender === 'Male' || td?.gender === 'Female' || td?.gender === 'Other') {
     listing.gender = td.gender;
   }
-  if (typeof td?.zoneId === 'string' && td.zoneId.trim()) {
-    listing.zoneId = td.zoneId.trim().slice(0, 100);
+  const normZone = normalizeZoneId(td?.zoneId);
+  if (normZone) {
+    listing.zoneId = normZone.slice(0, 100);
   }
   if (td?.zoneTier === 'COMMUNITY_ZONE' || td?.zoneTier === 'STANDARD_URBAN') {
     listing.zoneTier = td.zoneTier;
@@ -217,7 +219,7 @@ export function publicListingToTutor(raw: Partial<PublicTutorListing> & { id: st
     rating: typeof raw.rating === 'number' ? raw.rating : 5.0,
     reviewCount: typeof raw.reviewCount === 'number' ? raw.reviewCount : 0,
     hourlyRateNaira: typeof raw.hourlyRateNaira === 'number' ? raw.hourlyRateNaira : 3500,
-    location: String(raw.location || 'Benin City, Edo'),
+    location: String(raw.location || 'Nigeria'),
     state: String(raw.state || 'Edo'),
     isNinVerified: Boolean(raw.isNinVerified),
     education: String(raw.education || 'B.Sc.'),
@@ -240,7 +242,7 @@ export function publicListingToTutor(raw: Partial<PublicTutorListing> & { id: st
     completionRate: typeof raw.completionRate === 'number' ? raw.completionRate : 100,
     timetable: Array.isArray(raw.timetable) ? raw.timetable : [],
     gender: raw.gender,
-    zoneId: raw.zoneId,
+    zoneId: normalizeZoneId(raw.zoneId) || raw.zoneId,
     zoneTier: raw.zoneTier,
     zoneName: raw.zoneName,
     corridor: raw.corridor,

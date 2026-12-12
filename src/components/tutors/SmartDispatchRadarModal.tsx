@@ -26,6 +26,7 @@ import {
   resolveTransportFee,
   calculateDynamicBookingSplit,
   isCommunityZoneOfflineDistanceAllowed,
+  normalizeZoneId,
   type LessonMode
 } from '../../utils/zonePricing';
 
@@ -41,17 +42,26 @@ interface SmartDispatchRadarModalProps {
 export const SmartDispatchRadarModal: React.FC<SmartDispatchRadarModalProps> = ({
   isOpen,
   onClose,
-  defaultZoneId = 'comm_egbaen_market',
-  defaultChildName = 'Eseosa',
+  defaultZoneId = 'egbaen_market_core',
+  defaultChildName = 'Student',
   defaultClassLevel = 'Primary 3',
   onDispatchAccepted
 }) => {
-  const [selectedZoneId, setSelectedZoneId] = useState<string>(defaultZoneId);
+  const [selectedZoneId, setSelectedZoneId] = useState<string>(
+    normalizeZoneId(defaultZoneId) || 'egbaen_market_core'
+  );
   const [serviceFormat, setServiceFormat] = useState<LessonMode>('OFFLINE_POD');
   const [subject, setSubject] = useState('Mathematics');
   const [genderPreference, setGenderPreference] = useState<'female_only' | 'any'>('any');
   const [ninVerifiedOnly, setNinVerifiedOnly] = useState(true);
   const [landmark, setLandmark] = useState('');
+
+  useEffect(() => {
+    const norm = normalizeZoneId(defaultZoneId);
+    if (norm && getZoneById(norm)) {
+      setSelectedZoneId(norm);
+    }
+  }, [defaultZoneId]);
 
   // Radar Broadcast Status: IDLE | BROADCASTING | MATCHED | FAILED
   const [radarStatus, setRadarStatus] = useState<'IDLE' | 'BROADCASTING' | 'MATCHED' | 'FAILED'>('IDLE');

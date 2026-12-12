@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   RegisteredUserProfile,
@@ -106,9 +106,12 @@ import {
   clearGoogleAuthReturnTarget,
   peekGoogleAuthReturnTarget,
   getFirebaseAuthHeaders,
+  auth,
+  db,
   FIREBASE_AUTH_CONSOLE_URL,
   CANONICAL_CUSTOM_DOMAINS
 } from '../../lib/firebase';
+import { collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
 
 export const SuperAdminPortal: React.FC = () => {
   const {
@@ -777,15 +780,97 @@ export const SuperAdminPortal: React.FC = () => {
   const [forumReports, setForumReports] = useState<ForumReport[]>(() => getStoredForumReports());
   const [moderationNotice, setModerationNotice] = useState<string | null>(null);
 
-  const handleDismissReport = (reportId: string) => {
+  useEffect(() => {
+    if (portalView !== 'forum_moderation') return;
+    let isMounted = true;
+
+    const loadReports = async () => {
+      try {
+        const headers = await getFirebaseAuthHeaders(getSecurityHeaders());
+        const res = await fetch('/api/forums/reports', { headers });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (isMounted && data?.success && Array.isArray(data.reports)) {
+          setForumReports((prev) => {
+            const byId = new Map<string, ForumReport>();
+            for (const r of prev) byId.set(r.id, r);
+            for (const r of data.reports as ForumReport[]) byId.set(r.id, r);
+            const merged = Array.from(byId.values());
+            saveStoredForumReports(merged);
+            return merged;
+          });
+        }
+      } catch {
+        // Fallback cleanly to local / Firestore cache
+      }
+    };
+
+    void loadReports();
+
+    let unsubscribe: (() => void) | undefined;
+    if (auth.currentUser) {
+      unsubscribe = onSnapshot(
+        collection(db, 'forum_reports'),
+        (snap) => {
+          const remote: ForumReport[] = [];
+          snap.forEach((docSnap) => {
+            const d = docSnap.data() as ForumReport;
+            remote.push({ ...d, id: d.id || docSnap.id });
+          });
+          if (isMounted && remote.length > 0) {
+            setForumReports((prev) => {
+              const byId = new Map<string, ForumReport>();
+              for (const r of prev) byId.set(r.id, r);
+              for (const r of remote) byId.set(r.id, r);
+              const merged = Array.from(byId.values());
+              saveStoredForumReports(merged);
+              return merged;
+            });
+          }
+        },
+        () => {
+          // Graceful fallback to REST fetch
+        }
+      );
+    }
+
+    return () => {
+      isMounted = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [portalView]);
+
+  const handleDismissReport = async (reportId: string) => {
     const updated = forumReports.map(r => r.id === reportId ? { ...r, status: 'dismissed' as const } : r);
     setForumReports(updated);
     saveStoredForumReports(updated);
+
+    if (auth.currentUser) {
+      try {
+        await updateDoc(doc(db, 'forum_reports', reportId), { status: 'dismissed' });
+      } catch {
+        // Server route updates fallback
+      }
+    }
+    try {
+      const headers = await getFirebaseAuthHeaders({
+        ...getSecurityHeaders(),
+        'Content-Type': 'application/json'
+      });
+      await fetch(`/api/forums/reports/${encodeURIComponent(reportId)}/resolve`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ status: 'dismissed', deleteMessage: false })
+      });
+    } catch {
+      // Non-fatal
+    }
+
     setModerationNotice('Report dismissed as non-violating.');
     setTimeout(() => setModerationNotice(null), 3000);
   };
 
-  const handleDeleteReportedMessage = (report: ForumReport) => {
+  const handleDeleteReportedMessage = async (report: ForumReport) => {
     const currentMessages = getStoredForumMessages();
     const updatedMessages = currentMessages.filter(m => m.id !== report.messageId);
     saveStoredForumMessages(updatedMessages);
@@ -793,6 +878,29 @@ export const SuperAdminPortal: React.FC = () => {
     const updatedReports = forumReports.map(r => r.id === report.id ? { ...r, status: 'resolved' as const } : r);
     setForumReports(updatedReports);
     saveStoredForumReports(updatedReports);
+
+    if (auth.currentUser) {
+      try {
+        await deleteDoc(doc(db, 'forum_messages', report.messageId)).catch(() => {});
+        await updateDoc(doc(db, 'forum_reports', report.id), { status: 'resolved' });
+      } catch {
+        // Server route updates fallback
+      }
+    }
+    try {
+      const headers = await getFirebaseAuthHeaders({
+        ...getSecurityHeaders(),
+        'Content-Type': 'application/json'
+      });
+      await fetch(`/api/forums/reports/${encodeURIComponent(report.id)}/resolve`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ status: 'resolved', deleteMessage: true })
+      });
+    } catch {
+      // Non-fatal
+    }
+
     setModerationNotice('Reported message removed from forum and recorded as resolved.');
     setTimeout(() => setModerationNotice(null), 3500);
   };

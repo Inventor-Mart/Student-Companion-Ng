@@ -6,6 +6,7 @@ import { compressAvatarImage } from '../../lib/storage';
 import { NigerianClassLevel, OTAFeatureKey } from '../../types';
 import { ExamPrepUnlockModal } from './exam-prep/ExamPrepUnlockModal';
 import { PersonaAvatar } from '../common/PersonaAvatar';
+import { LocationConfirmationCard } from '../common/LocationConfirmationCard';
 import {
   Flame,
   Award,
@@ -585,6 +586,8 @@ export const StudentDashboard: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {!isGuestSession && <LocationConfirmationCard role="student" />}
 
       {/* =========================================================================
           MAIN HUBS: Staggered Cascade Bento Grid (Image 1 Style)

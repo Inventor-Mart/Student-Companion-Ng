@@ -12,6 +12,7 @@ import {
   getDocs,
   query,
   where,
+  orderBy,
   limit
 } from 'firebase/firestore';
 import {
@@ -27,6 +28,7 @@ import {
   ParentWallet,
   StudentRank,
   ChatMessage,
+  ChatThreadSummary,
   VerifiedAddress,
   TutorVerificationDetails,
   RegisteredUserProfile,
@@ -172,7 +174,14 @@ import {
   repairSpecificTutorRecord,
   repairAnyTutorRecord
 } from '../utils/nigerianSubjects';
-import { assignTutorAppropriateZone } from '../utils/beninZoneMatcher';
+import {
+  assignTutorAppropriateZone,
+  autoAllocateUserLocation,
+  classifyNigerianZoneAndTier,
+  composeStructuredAddress,
+  splitStructuredAddress
+} from '../utils/beninZoneMatcher';
+import { normalizeZoneId } from '../utils/zonePricing';
 import {
   buildPublicTutorListing,
   isEligiblePublicTutorRecord,
@@ -230,6 +239,13 @@ import {
 // Run cleanup immediately on load to recover quota from any oversized blobs
 cleanupBloatedStorage();
 
+export function getCanonicalChatId(idA: string, idB: string): string {
+  const cleanA = String(idA || '').trim().replace(/[^A-Za-z0-9_.-]/g, '_');
+  const cleanB = String(idB || '').trim().replace(/[^A-Za-z0-9_.-]/g, '_');
+  const sorted = [cleanA, cleanB].sort((x, y) => x.localeCompare(y));
+  return `chat_${sorted[0]}_${sorted[1]}`;
+}
+
 interface AppContextType {
   // Navigation & Frame
   currentRole: UserRole;
@@ -257,6 +273,15 @@ interface AppContextType {
   isAuthenticated: boolean;
   verifiedAddress: VerifiedAddress | null;
   saveVerifiedAddress: (addr: VerifiedAddress) => void;
+  updateUserLocationProfile: (input: {
+    houseNumber?: string;
+    streetName?: string;
+    landmark?: string;
+    city?: string;
+    state?: string;
+    zoneId?: string;
+    confirm?: boolean;
+  }) => Promise<{ success: boolean; zoneName?: string; zoneTier?: 'COMMUNITY_ZONE' | 'STANDARD_URBAN' }>;
   tutorVerification: TutorVerificationDetails | null;
   saveTutorVerification: (data: TutorVerificationDetails) => void;
   registerNewUser: (role: UserRole, profileData: any) => void;
@@ -479,8 +504,27 @@ interface AppContextType {
   acceptUserAgreement: () => Promise<void>;
   activeTutorChatId: string | null;
   setActiveTutorChatId: (tutorId: string | null) => void;
+  isTutorChatDrawerOpen: boolean;
+  activeTutorChatMeta: {
+    tutorId: string;
+    tutorName?: string;
+    avatarUrl?: string;
+    subjects?: string[];
+    location?: string;
+  } | null;
+  openTutorChat: (
+    tutorId: string,
+    meta?: { tutorName?: string; avatarUrl?: string; subjects?: string[]; location?: string }
+  ) => void;
+  closeTutorChat: () => void;
+  chatThreads: ChatThreadSummary[];
   chatMessages: Record<string, ChatMessage[]>;
-  sendChatMessage: (tutorId: string, text: string, sender: 'student' | 'tutor') => void;
+  sendChatMessage: (
+    tutorId: string,
+    text: string,
+    sender: 'student' | 'parent' | 'tutor',
+    meta?: { targetName?: string; targetRole?: 'student' | 'parent' | 'tutor' }
+  ) => void;
 
   // Virtual Classroom & Online Teaching (Time-Gated & Dual-Approved)
   activeClassroomSession: VirtualClassroomSession | null;
@@ -1214,7 +1258,7 @@ const mergeUserProfileArrays = (lists: RegisteredUserProfile[][]): RegisteredUse
   for (const list of lists) {
     for (const rawInput of list) {
       if (!rawInput || !rawInput.id || isPurgedRecord(rawInput)) continue;
-      const raw = repairSpecificTutorRecord(rawInput).user;
+      const raw = autoAllocateUserLocation(repairSpecificTutorRecord(rawInput).user).user;
       const cleanEmail = String(raw.email || '').trim().toLowerCase();
       let targetKey: string | undefined;
       if (byKey.has(raw.id)) {
@@ -1223,7 +1267,9 @@ const mergeUserProfileArrays = (lists: RegisteredUserProfile[][]): RegisteredUse
         targetKey = emailToKey.get(cleanEmail);
       }
       if (targetKey && byKey.has(targetKey)) {
-        const merged = repairSpecificTutorRecord(mergeUserProfiles(byKey.get(targetKey)!, raw)).user;
+        const merged = autoAllocateUserLocation(
+          repairSpecificTutorRecord(mergeUserProfiles(byKey.get(targetKey)!, raw)).user
+        ).user;
         byKey.set(targetKey, merged);
         recordConflictRoles(targetKey, raw);
         if (!isPlaceholderRecoveredEmail(merged.email)) {
@@ -1359,10 +1405,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         if (parsed?.id && parsed?.role) {
           const repaired = repairSpecificTutorRecord(parsed);
-          if (repaired.changed) {
-            safeSetItem('sc_user_profile', JSON.stringify(repaired.user));
+          const allocated = autoAllocateUserLocation(repaired.user);
+          if (repaired.changed || allocated.changed) {
+            safeSetItem('sc_user_profile', JSON.stringify(allocated.user));
           }
-          return repaired.user;
+          return allocated.user;
         }
       } catch {}
     }
@@ -1601,8 +1648,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .filter((u: RegisteredUserProfile) => !isPurgedRecord(u))
             .map((u: RegisteredUserProfile) => {
               const res = repairAnyTutorRecord(u);
-              if (res.changed) anyChanged = true;
-              return res.user;
+              const alloc = autoAllocateUserLocation(res.user);
+              if (res.changed || alloc.changed) anyChanged = true;
+              return alloc.user;
             });
           if (anyChanged) {
             safeSetItem('sc_all_users', JSON.stringify(cleaned));
@@ -1877,6 +1925,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return INITIAL_EMPTY_STUDENT;
         }
         if (parsed.name && parsed.name !== 'Tunde Balogun' && parsed.id !== 'std-tunde-001') {
+          if (!parsed.zoneId || !parsed.zoneTier || normalizeZoneId(parsed.zoneId) !== parsed.zoneId) {
+            const allocated = autoAllocateUserLocation({ role: 'student', studentData: parsed });
+            if (allocated.changed && allocated.user.studentData) {
+              safeSetItem('sc_student', JSON.stringify(allocated.user.studentData));
+              return allocated.user.studentData;
+            }
+          }
           return parsed;
         }
       } catch {}
@@ -2204,6 +2259,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   const [activeTutorChatId, setActiveTutorChatId] = useState<string | null>(null);
+  const [isTutorChatDrawerOpen, setIsTutorChatDrawerOpen] = useState<boolean>(false);
+  const [activeTutorChatMeta, setActiveTutorChatMeta] = useState<{
+    tutorId: string;
+    tutorName?: string;
+    avatarUrl?: string;
+    subjects?: string[];
+    location?: string;
+  } | null>(null);
+  const [chatThreads, setChatThreads] = useState<ChatThreadSummary[]>([]);
   const [chatMessages, setChatMessages] = useState<Record<string, ChatMessage[]>>(() => {
     const saved = safeGetItem('sc_chats');
     if (saved) {
@@ -2220,6 +2284,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return {};
   });
+
+  const openTutorChat = useCallback(
+    (
+      tutorId: string,
+      meta?: { tutorName?: string; avatarUrl?: string; subjects?: string[]; location?: string }
+    ) => {
+      if (!tutorId) return;
+      setActiveTutorChatId(tutorId);
+      setActiveTutorChatMeta({ tutorId, ...(meta || {}) });
+      setIsTutorChatDrawerOpen(true);
+    },
+    []
+  );
+
+  const closeTutorChat = useCallback(() => {
+    setIsTutorChatDrawerOpen(false);
+  }, []);
 
   // School Administrator Materials (Notes, Assignments, Projects, Past Questions)
   const [schoolMaterials, setSchoolMaterials] = useState<SchoolMaterial[]>(() => {
@@ -2441,6 +2522,157 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     safeSetItem('sc_chats', JSON.stringify(chatMessages));
   }, [chatMessages]);
+
+  // Live 1-on-1 Chat Thread List Sync (Firestore + REST relay for Phone+PIN)
+  useEffect(() => {
+    const actorUid = currentUser?.uid || currentUserProfile?.id || '';
+    if (!actorUid || isOffline) return;
+
+    let isMounted = true;
+    const aliasQuery = currentUserProfile?.id ? `?aliasId=${encodeURIComponent(currentUserProfile.id)}` : '';
+
+    const fetchThreads = async () => {
+      try {
+        const headers = await getFirebaseAuthHeaders();
+        const res = await fetch(`/api/chats/threads${aliasQuery}`, { headers });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (isMounted && data?.success && Array.isArray(data.threads)) {
+          setChatThreads(prev => {
+            const byId = new Map<string, ChatThreadSummary>();
+            for (const t of prev) byId.set(t.chatId, t);
+            for (const t of data.threads as ChatThreadSummary[]) byId.set(t.chatId, t);
+            return Array.from(byId.values()).sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+          });
+        }
+      } catch {
+        // Silent fallback
+      }
+    };
+
+    void fetchThreads();
+
+    let unsubscribe: (() => void) | undefined;
+    if (auth.currentUser) {
+      const q = query(
+        collection(db, 'chats'),
+        where('participantIds', 'array-contains', auth.currentUser.uid),
+        limit(50)
+      );
+      unsubscribe = onSnapshot(
+        q,
+        snap => {
+          const remote: ChatThreadSummary[] = [];
+          snap.forEach(docSnap => {
+            const d = docSnap.data() as ChatThreadSummary;
+            remote.push({ ...d, chatId: d.chatId || docSnap.id });
+          });
+          if (isMounted && remote.length > 0) {
+            setChatThreads(prev => {
+              const byId = new Map<string, ChatThreadSummary>();
+              for (const t of prev) byId.set(t.chatId, t);
+              for (const t of remote) byId.set(t.chatId, t);
+              return Array.from(byId.values()).sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+            });
+          }
+        },
+        () => {
+          // Graceful fallback to REST relay
+        }
+      );
+    }
+
+    const pollId = window.setInterval(() => {
+      if (!auth.currentUser) {
+        void fetchThreads();
+      }
+    }, 8000);
+
+    return () => {
+      isMounted = false;
+      if (unsubscribe) unsubscribe();
+      window.clearInterval(pollId);
+    };
+  }, [currentUser?.uid, currentUserProfile?.id, isOffline]);
+
+  // Live Active 1-on-1 Chat Messages Stream
+  useEffect(() => {
+    const actorUid = currentUser?.uid || currentUserProfile?.id || '';
+    if (!activeTutorChatId || !actorUid || isOffline) return;
+
+    let isMounted = true;
+    const canonicalId = getCanonicalChatId(actorUid, activeTutorChatId);
+    const aliasQuery = currentUserProfile?.id ? `?aliasId=${encodeURIComponent(currentUserProfile.id)}` : '';
+
+    const fetchMessages = async () => {
+      try {
+        const headers = await getFirebaseAuthHeaders();
+        const res = await fetch(`/api/chats/${encodeURIComponent(canonicalId)}/messages${aliasQuery}`, {
+          headers
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (isMounted && data?.success && Array.isArray(data.messages)) {
+          setChatMessages(prev => {
+            const existing = prev[activeTutorChatId] || [];
+            const byId = new Map<string, ChatMessage>();
+            for (const m of existing) byId.set(m.id, m);
+            for (const m of data.messages as ChatMessage[]) byId.set(m.id, m);
+            const merged = Array.from(byId.values()).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+            return { ...prev, [activeTutorChatId]: merged };
+          });
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    };
+
+    void fetchMessages();
+
+    let unsubscribe: (() => void) | undefined;
+    if (auth.currentUser) {
+      const msgsQuery = query(
+        collection(db, 'chats', canonicalId, 'messages'),
+        orderBy('createdAtMs', 'asc'),
+        limit(100)
+      );
+      unsubscribe = onSnapshot(
+        msgsQuery,
+        snap => {
+          const remote: ChatMessage[] = [];
+          snap.forEach(docSnap => {
+            const d = docSnap.data() as ChatMessage;
+            remote.push({ ...d, id: d.id || docSnap.id });
+          });
+          if (isMounted && remote.length > 0) {
+            setChatMessages(prev => {
+              const existing = prev[activeTutorChatId] || [];
+              const byId = new Map<string, ChatMessage>();
+              for (const m of existing) byId.set(m.id, m);
+              for (const m of remote) byId.set(m.id, m);
+              const merged = Array.from(byId.values()).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+              return { ...prev, [activeTutorChatId]: merged };
+            });
+          }
+        },
+        () => {
+          // Graceful fallback to REST polling
+        }
+      );
+    }
+
+    const pollId = window.setInterval(() => {
+      if (!auth.currentUser || isTutorChatDrawerOpen || currentRole === 'tutor') {
+        void fetchMessages();
+      }
+    }, 4500);
+
+    return () => {
+      isMounted = false;
+      if (unsubscribe) unsubscribe();
+      window.clearInterval(pollId);
+    };
+  }, [activeTutorChatId, currentUser?.uid, currentUserProfile?.id, isOffline, isTutorChatDrawerOpen, currentRole]);
 
   useEffect(() => {
     if (currentUserProfile) {
@@ -3042,38 +3274,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Mirror Google account into shared backend User Directory immediately
+    const allocatedProfile = autoAllocateUserLocation(profile).user;
     const authHeaders = await getFirebaseAuthHeaders().catch(() => ({}));
     void fetch('/api/users/sync-profile', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...authHeaders,
-        ...getSecurityHeaders({ userId: profile.id, userEmail: profile.email })
+        ...getSecurityHeaders({ userId: allocatedProfile.id, userEmail: allocatedProfile.email })
       },
-      body: JSON.stringify({ profile: { ...profile, directorySource: 'firestore' } })
+      body: JSON.stringify({ profile: { ...allocatedProfile, directorySource: 'firestore' } })
     }).catch(() => {});
-    if (profile.role === 'tutor') {
-      void syncPublicTutorListingToFirestore(profile);
+    if (allocatedProfile.role === 'tutor') {
+      void syncPublicTutorListingToFirestore(allocatedProfile);
     }
 
     setAllRegisteredUsers(prev => {
-      const next = mergeUserProfileArrays([[profile], prev]);
+      const next = mergeUserProfileArrays([[allocatedProfile], prev]);
       safeSetItem('sc_all_users', JSON.stringify(next));
       return next;
     });
-    setCurrentUserProfile(profile);
-    safeSetItem('sc_user_profile', JSON.stringify(profile));
-    setCurrentRole(profile.role);
-    if (profile.studentData) {
-      setStudent(profile.studentData);
-      safeSetItem('sc_student', JSON.stringify(profile.studentData));
+    setCurrentUserProfile(allocatedProfile);
+    safeSetItem('sc_user_profile', JSON.stringify(allocatedProfile));
+    setCurrentRole(allocatedProfile.role);
+    if (allocatedProfile.studentData) {
+      setStudent(allocatedProfile.studentData);
+      safeSetItem('sc_student', JSON.stringify(allocatedProfile.studentData));
+    }
+    if (allocatedProfile.role === 'parent' && allocatedProfile.parentData?.streetName) {
+      const pd = allocatedProfile.parentData;
+      const syncedAddr: VerifiedAddress = {
+        houseNumber: pd.houseNumber || '',
+        streetName: pd.streetName || '',
+        street: composeStructuredAddress(pd.houseNumber, pd.streetName),
+        lga: pd.cityOrLga || '',
+        city: pd.cityOrLga || '',
+        state: pd.stateOfResidence || '',
+        landmark: pd.landmark || '',
+        phone: pd.phone || '',
+        parentPhone: pd.phone || '',
+        zoneId: pd.zoneId,
+        zoneName: pd.zoneName,
+        corridor: pd.corridor,
+        zoneTier: pd.zoneTier,
+        lat: pd.lat,
+        lng: pd.lng,
+        locationConfirmedAt: pd.locationConfirmedAt,
+        verifiedAt: pd.locationConfirmedAt || new Date().toISOString()
+      };
+      setVerifiedAddress(syncedAddr);
+      safeSetItem('sc_verified_address', JSON.stringify(syncedAddr));
     }
     if (!skipNavigate) {
       setCurrentScreen('app');
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     }
     setGoogleAuthError(null);
-    return { success: true, profile };
+    return { success: true, profile: allocatedProfile };
   };
 
   // Handle Google Sign-In Redirect completion on boot (when popup fallback / redirect flow reloads page)
@@ -3768,20 +4025,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
+    const allocatedMatched = autoAllocateUserLocation(matched).user;
     resetLoginFailures(cleanInput);
     setAllRegisteredUsers(prev => {
-      const next = mergeUserProfileArrays([[matched], prev]);
+      const next = mergeUserProfileArrays([[allocatedMatched], prev]);
       safeSetItem('sc_all_users', JSON.stringify(next));
       return next;
     });
-    setCurrentUserProfile(matched);
-    safeSetItem('sc_user_profile', JSON.stringify(matched));
-    setCurrentRole(matched.role);
-    if (matched.studentData) {
-      setStudent(matched.studentData);
-      safeSetItem('sc_student', JSON.stringify(matched.studentData));
+    setCurrentUserProfile(allocatedMatched);
+    safeSetItem('sc_user_profile', JSON.stringify(allocatedMatched));
+    setCurrentRole(allocatedMatched.role);
+    if (allocatedMatched.studentData) {
+      setStudent(allocatedMatched.studentData);
+      safeSetItem('sc_student', JSON.stringify(allocatedMatched.studentData));
     }
-    return { success: true, profile: matched };
+    return { success: true, profile: allocatedMatched };
   };
 
   const requestLoginOtp = async (emailInput: string): Promise<{
@@ -3881,8 +4139,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const otpRepair = repairSpecificTutorRecord(data.profile as RegisteredUserProfile);
-      const verifiedProfile = otpRepair.user;
-      if (otpRepair.changed) {
+      const otpAlloc = autoAllocateUserLocation(otpRepair.user);
+      const verifiedProfile = otpAlloc.user;
+      if (otpRepair.changed || otpAlloc.changed) {
         void fetch('/api/users/sync-profile', {
           method: 'POST',
           headers: {
@@ -3904,6 +4163,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (verifiedProfile.studentData) {
         setStudent(verifiedProfile.studentData);
         safeSetItem('sc_student', JSON.stringify(verifiedProfile.studentData));
+      }
+      if (verifiedProfile.role === 'parent' && verifiedProfile.parentData?.streetName) {
+        const pd = verifiedProfile.parentData;
+        const syncedAddr: VerifiedAddress = {
+          houseNumber: pd.houseNumber || '',
+          streetName: pd.streetName || '',
+          street: composeStructuredAddress(pd.houseNumber, pd.streetName),
+          lga: pd.cityOrLga || '',
+          city: pd.cityOrLga || '',
+          state: pd.stateOfResidence || '',
+          landmark: pd.landmark || '',
+          phone: pd.phone || '',
+          parentPhone: pd.phone || '',
+          zoneId: pd.zoneId,
+          zoneName: pd.zoneName,
+          corridor: pd.corridor,
+          zoneTier: pd.zoneTier,
+          lat: pd.lat,
+          lng: pd.lng,
+          locationConfirmedAt: pd.locationConfirmedAt,
+          verifiedAt: pd.locationConfirmedAt || new Date().toISOString()
+        };
+        setVerifiedAddress(syncedAddr);
+        safeSetItem('sc_verified_address', JSON.stringify(syncedAddr));
       }
       return { success: true, profile: verifiedProfile };
     } catch {
@@ -6434,45 +6717,126 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newBooking;
   };
 
-  const sendChatMessage = (tutorId: string, text: string, sender: 'student' | 'tutor') => {
-    const senderId = currentUserProfile?.id || currentUser?.uid || `${sender}_anon`;
+  const sendChatMessage = (
+    targetId: string,
+    text: string,
+    sender: 'student' | 'parent' | 'tutor',
+    meta?: { targetName?: string; targetRole?: 'student' | 'parent' | 'tutor' }
+  ) => {
+    const senderId = currentUser?.uid || currentUserProfile?.id || `${sender}_anon`;
+    const senderDisplayName =
+      currentUserProfile?.fullName ||
+      (sender === 'tutor' ? 'Verified Tutor' : sender === 'parent' ? 'Verified Parent' : student.name || 'Student');
     const guard = analyzeMessageSecurity(text, senderId, {
       userId: senderId,
       userEmail: currentUserProfile?.email || currentUser?.email || undefined,
       userRole: sender,
-      location: `tutor_chat:${tutorId}`
+      location: `tutor_chat:${targetId}`
     });
     if (!guard.isClean) {
       setLastSecurityAlert(guard.warningMessage || 'Message blocked by platform safety filter.');
       return;
     }
 
-    const msgId = `msg-${Date.now()}`;
+    const nowMs = Date.now();
+    const msgId = `msg-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
+    const timestamp = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const newMsg: ChatMessage = {
       id: msgId,
       sender,
+      senderId,
+      senderName: senderDisplayName,
       text: guard.sanitizedText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp,
+      createdAtMs: nowMs
     };
 
     setChatMessages(prev => ({
       ...prev,
-      [tutorId]: [...(prev[tutorId] || []), newMsg]
+      [targetId]: [...(prev[targetId] || []), newMsg]
     }));
 
+    const matchedTutor = registeredTutors.find(t => t.id === targetId);
+    const targetName =
+      meta?.targetName ||
+      (activeTutorChatMeta?.tutorId === targetId ? activeTutorChatMeta.tutorName : undefined) ||
+      matchedTutor?.name ||
+      (sender === 'tutor' ? 'Learner / Parent' : 'Verified Tutor');
+    const targetRole: 'student' | 'parent' | 'tutor' =
+      meta?.targetRole || (sender === 'tutor' ? 'student' : 'tutor');
+
+    const chatId = getCanonicalChatId(senderId, targetId);
+    const tutorId = sender === 'tutor' ? senderId : targetId;
+    const tutorName = sender === 'tutor' ? senderDisplayName : targetName;
+    const learnerId = sender === 'tutor' ? targetId : senderId;
+    const learnerName = sender === 'tutor' ? targetName : senderDisplayName;
+    const learnerRole: 'student' | 'parent' =
+      sender === 'tutor'
+        ? targetRole === 'parent'
+          ? 'parent'
+          : 'student'
+        : sender === 'parent'
+        ? 'parent'
+        : 'student';
+
+    const participantIds = Array.from(
+      new Set([senderId, targetId, ...(currentUser?.uid ? [currentUser.uid] : []), ...(currentUserProfile?.id ? [currentUserProfile.id] : [])])
+    );
+
+    const threadSummary: ChatThreadSummary = {
+      chatId,
+      participantIds,
+      participantNames: {
+        [senderId]: senderDisplayName,
+        [targetId]: targetName
+      },
+      participantRoles: {
+        [senderId]: sender,
+        [targetId]: targetRole
+      },
+      tutorId,
+      tutorName,
+      learnerId,
+      learnerName,
+      learnerRole,
+      lastMessageText: guard.sanitizedText.slice(0, 140),
+      lastMessageAt: timestamp,
+      lastSenderRole: sender,
+      updatedAtMs: nowMs
+    };
+
+    setChatThreads(prev => {
+      const rest = prev.filter(t => t.chatId !== chatId);
+      return [threadSummary, ...rest].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    });
+
     if (currentUser && !isOffline) {
-      const chatId = `chat_${currentUser.uid}_${tutorId}`;
+      const threadDocRef = doc(db, 'chats', chatId);
       const msgDocRef = doc(db, 'chats', chatId, 'messages', msgId);
-      const path = `chats/${chatId}/messages/${msgId}`;
-      setDoc(msgDocRef, {
-        id: msgId,
-        senderId: currentUser.uid,
-        sender,
-        text,
-        timestamp: newMsg.timestamp
-      }).catch(err => {
-        handleFirestoreError(err, OperationType.CREATE, path);
+      setDoc(threadDocRef, threadSummary, { merge: true }).catch(() => {});
+      setDoc(msgDocRef, newMsg).catch(err => {
+        handleFirestoreError(err, OperationType.CREATE, `chats/${chatId}/messages/${msgId}`);
       });
+    }
+
+    if (!isOffline) {
+      void getFirebaseAuthHeaders({ 'Content-Type': 'application/json' }).then(headers =>
+        fetch('/api/chats/messages', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            id: msgId,
+            targetUserId: targetId,
+            senderProfileId: senderId,
+            sender,
+            senderName: senderDisplayName,
+            targetName,
+            targetRole,
+            text: guard.sanitizedText,
+            timestamp
+          })
+        })
+      ).catch(() => {});
     }
   };
 
@@ -6754,8 +7118,317 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const saveVerifiedAddress = (addr: VerifiedAddress) => {
-    setVerifiedAddress(addr);
-    safeSetItem('sc_verified_address', JSON.stringify(addr));
+    const split = splitStructuredAddress(addr.street, addr.houseNumber, addr.streetName);
+    const classified = classifyNigerianZoneAndTier({
+      houseNumber: split.houseNumber,
+      streetName: split.streetName,
+      address: split.fullAddress || addr.street,
+      landmark: addr.landmark,
+      city: addr.city || addr.lga,
+      state: addr.state,
+      zoneId: addr.zoneId,
+      lat: addr.lat,
+      lng: addr.lng
+    });
+    const nowIso = new Date().toISOString();
+    const enrichedAddr: VerifiedAddress = {
+      ...addr,
+      houseNumber: split.houseNumber,
+      streetName: split.streetName,
+      street: split.fullAddress || addr.street,
+      city: addr.city || addr.lga || classified.city,
+      state: addr.state || classified.state,
+      zoneId: classified.zoneId,
+      zoneName: classified.zoneName,
+      corridor: classified.corridor,
+      zoneTier: classified.zoneTier,
+      lat: typeof addr.lat === 'number' ? addr.lat : classified.lat,
+      lng: typeof addr.lng === 'number' ? addr.lng : classified.lng,
+      locationConfirmedAt: addr.locationConfirmedAt || nowIso,
+      verifiedAt: addr.verifiedAt || nowIso
+    };
+    setVerifiedAddress(enrichedAddr);
+    safeSetItem('sc_verified_address', JSON.stringify(enrichedAddr));
+
+    if (currentUserProfile) {
+      if (currentUserProfile.role === 'parent') {
+        const nextParentData = {
+          ...(currentUserProfile.parentData || { phone: addr.phone || addr.parentPhone || '', wardName: '', pin: '' }),
+          phone: addr.phone || addr.parentPhone || currentUserProfile.parentData?.phone || '',
+          houseNumber: enrichedAddr.houseNumber || '',
+          streetName: enrichedAddr.streetName || '',
+          landmark: enrichedAddr.landmark || '',
+          cityOrLga: enrichedAddr.city || enrichedAddr.lga,
+          stateOfResidence: enrichedAddr.state || classified.state,
+          zoneId: classified.zoneId,
+          zoneName: classified.zoneName,
+          corridor: classified.corridor,
+          zoneTier: classified.zoneTier,
+          lat: enrichedAddr.lat,
+          lng: enrichedAddr.lng,
+          locationSource: 'user_confirmed' as const,
+          locationConfirmedAt: nowIso
+        };
+        const nextProf: RegisteredUserProfile = { ...currentUserProfile, parentData: nextParentData };
+        void updateUserRecord(currentUserProfile.id, { parentData: nextParentData });
+        void getFirebaseAuthHeaders()
+          .catch(() => ({}))
+          .then((authHeaders) =>
+            fetch('/api/users/sync-profile', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...authHeaders,
+                ...getSecurityHeaders({ userId: nextProf.id, userEmail: nextProf.email || undefined })
+              },
+              body: JSON.stringify({ profile: nextProf })
+            })
+          )
+          .catch(() => {});
+      } else if (currentUserProfile.role === 'student') {
+        const nextStudent: StudentProfile = {
+          ...student,
+          houseNumber: enrichedAddr.houseNumber || '',
+          streetName: enrichedAddr.streetName || '',
+          address: enrichedAddr.street || '',
+          landmark: enrichedAddr.landmark || '',
+          city: enrichedAddr.city || classified.city,
+          state: enrichedAddr.state || classified.state,
+          zoneId: classified.zoneId,
+          zoneName: classified.zoneName,
+          corridor: classified.corridor,
+          zoneTier: classified.zoneTier,
+          lat: enrichedAddr.lat,
+          lng: enrichedAddr.lng,
+          locationSource: 'user_confirmed',
+          locationConfirmedAt: nowIso
+        };
+        setStudent(nextStudent);
+        safeSetItem('sc_student', JSON.stringify(nextStudent));
+        const nextProf: RegisteredUserProfile = { ...currentUserProfile, studentData: nextStudent };
+        void updateUserRecord(currentUserProfile.id, { studentData: nextStudent });
+        void getFirebaseAuthHeaders()
+          .catch(() => ({}))
+          .then((authHeaders) =>
+            fetch('/api/users/sync-profile', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...authHeaders,
+                ...getSecurityHeaders({ userId: nextProf.id, userEmail: nextProf.email || undefined })
+              },
+              body: JSON.stringify({ profile: nextProf })
+            })
+          )
+          .catch(() => {});
+      }
+    }
+  };
+
+  const updateUserLocationProfile = async (input: {
+    houseNumber?: string;
+    streetName?: string;
+    landmark?: string;
+    city?: string;
+    state?: string;
+    zoneId?: string;
+    confirm?: boolean;
+  }): Promise<{ success: boolean; zoneName?: string; zoneTier?: 'COMMUNITY_ZONE' | 'STANDARD_URBAN' }> => {
+    const existingHouse =
+      input.houseNumber !== undefined
+        ? input.houseNumber
+        : currentUserProfile?.role === 'tutor'
+          ? currentUserProfile.tutorData?.houseNumber
+          : currentUserProfile?.role === 'parent'
+            ? currentUserProfile.parentData?.houseNumber || verifiedAddress?.houseNumber
+            : student.houseNumber;
+    const existingStreet =
+      input.streetName !== undefined
+        ? input.streetName
+        : currentUserProfile?.role === 'tutor'
+          ? currentUserProfile.tutorData?.streetName
+          : currentUserProfile?.role === 'parent'
+            ? currentUserProfile.parentData?.streetName || verifiedAddress?.streetName
+            : student.streetName;
+    const existingAddress =
+      currentUserProfile?.role === 'tutor'
+        ? currentUserProfile.tutorData?.address
+        : currentUserProfile?.role === 'parent'
+          ? verifiedAddress?.street
+          : student.address;
+    const existingLandmark =
+      input.landmark !== undefined
+        ? input.landmark
+        : currentUserProfile?.role === 'tutor'
+          ? currentUserProfile.tutorData?.landmark
+          : currentUserProfile?.role === 'parent'
+            ? currentUserProfile.parentData?.landmark || verifiedAddress?.landmark
+            : student.landmark;
+    const existingCity =
+      input.city !== undefined
+        ? input.city
+        : currentUserProfile?.role === 'tutor'
+          ? currentUserProfile.tutorData?.city
+          : currentUserProfile?.role === 'parent'
+            ? currentUserProfile.parentData?.cityOrLga || verifiedAddress?.city || verifiedAddress?.lga
+            : student.city;
+    const existingState =
+      input.state !== undefined
+        ? input.state
+        : currentUserProfile?.role === 'tutor'
+          ? currentUserProfile.tutorData?.state
+          : currentUserProfile?.role === 'parent'
+            ? currentUserProfile.parentData?.stateOfResidence || verifiedAddress?.state
+            : student.state;
+
+    const split = splitStructuredAddress(existingAddress, existingHouse, existingStreet);
+    const classified = classifyNigerianZoneAndTier({
+      houseNumber: split.houseNumber,
+      streetName: split.streetName,
+      address: split.fullAddress,
+      landmark: existingLandmark,
+      school: student.school,
+      institution: currentUserProfile?.tutorData?.institution,
+      city: existingCity,
+      state: existingState,
+      zoneId: input.zoneId
+    });
+    const nowIso = new Date().toISOString();
+    const confirmFlag = input.confirm !== false;
+    const locationSource: 'user_confirmed' | 'auto_allocated' = confirmFlag ? 'user_confirmed' : 'auto_allocated';
+    const locationConfirmedAt = confirmFlag ? nowIso : undefined;
+
+    if (!currentUserProfile) {
+      const nextGuestStudent: StudentProfile = {
+        ...student,
+        houseNumber: split.houseNumber,
+        streetName: split.streetName,
+        address: split.fullAddress,
+        landmark: String(existingLandmark || '').trim(),
+        city: String(existingCity || classified.city).trim(),
+        state: String(existingState || classified.state).trim(),
+        zoneId: classified.zoneId,
+        zoneName: classified.zoneName,
+        corridor: classified.corridor,
+        zoneTier: classified.zoneTier,
+        lat: classified.lat,
+        lng: classified.lng,
+        locationSource,
+        ...(locationConfirmedAt ? { locationConfirmedAt } : {})
+      };
+      setStudent(nextGuestStudent);
+      safeSetItem('sc_student', JSON.stringify(nextGuestStudent));
+      return { success: true, zoneName: classified.zoneName, zoneTier: classified.zoneTier };
+    }
+
+    let nextProfile: RegisteredUserProfile = currentUserProfile;
+    if (currentUserProfile.role === 'student') {
+      const nextStudent: StudentProfile = {
+        ...student,
+        ...(currentUserProfile.studentData || {}),
+        houseNumber: split.houseNumber,
+        streetName: split.streetName,
+        address: split.fullAddress,
+        landmark: String(existingLandmark || '').trim(),
+        city: String(existingCity || classified.city).trim(),
+        state: String(existingState || classified.state).trim(),
+        zoneId: classified.zoneId,
+        zoneName: classified.zoneName,
+        corridor: classified.corridor,
+        zoneTier: classified.zoneTier,
+        lat: classified.lat,
+        lng: classified.lng,
+        locationSource,
+        ...(locationConfirmedAt ? { locationConfirmedAt } : {})
+      };
+      setStudent(nextStudent);
+      safeSetItem('sc_student', JSON.stringify(nextStudent));
+      nextProfile = { ...currentUserProfile, studentData: nextStudent };
+      await updateUserRecord(currentUserProfile.id, { studentData: nextStudent });
+      if (!isOffline && auth.currentUser && auth.currentUser.uid === currentUserProfile.id) {
+        setDoc(doc(db, 'students', currentUserProfile.id), nextStudent, { merge: true }).catch(() => {});
+      }
+    } else if (currentUserProfile.role === 'parent') {
+      const nextParentData = {
+        ...(currentUserProfile.parentData || { phone: '', wardName: '', pin: '' }),
+        houseNumber: split.houseNumber,
+        streetName: split.streetName,
+        landmark: String(existingLandmark || '').trim(),
+        cityOrLga: String(existingCity || classified.city).trim(),
+        stateOfResidence: String(existingState || classified.state).trim(),
+        zoneId: classified.zoneId,
+        zoneName: classified.zoneName,
+        corridor: classified.corridor,
+        zoneTier: classified.zoneTier,
+        lat: classified.lat,
+        lng: classified.lng,
+        locationSource,
+        ...(locationConfirmedAt ? { locationConfirmedAt } : {})
+      };
+      const syncedAddr: VerifiedAddress = {
+        houseNumber: split.houseNumber,
+        streetName: split.streetName,
+        street: split.fullAddress || split.streetName || existingLandmark || classified.zoneName,
+        lga: nextParentData.cityOrLga,
+        city: nextParentData.cityOrLga,
+        state: nextParentData.stateOfResidence,
+        landmark: nextParentData.landmark || classified.zoneName,
+        phone: nextParentData.phone || verifiedAddress?.phone || verifiedAddress?.parentPhone || '',
+        parentPhone: nextParentData.phone || verifiedAddress?.parentPhone || '',
+        zoneId: classified.zoneId,
+        zoneName: classified.zoneName,
+        corridor: classified.corridor,
+        zoneTier: classified.zoneTier,
+        lat: classified.lat,
+        lng: classified.lng,
+        locationConfirmedAt: locationConfirmedAt || verifiedAddress?.locationConfirmedAt,
+        verifiedAt: verifiedAddress?.verifiedAt || nowIso
+      };
+      setVerifiedAddress(syncedAddr);
+      safeSetItem('sc_verified_address', JSON.stringify(syncedAddr));
+      nextProfile = { ...currentUserProfile, parentData: nextParentData };
+      await updateUserRecord(currentUserProfile.id, { parentData: nextParentData });
+    } else if (currentUserProfile.role === 'tutor') {
+      const currentTutor = currentUserProfile.tutorData || {
+        subjectSpecialization: 'General Subjects',
+        qualification: 'B.Sc.',
+        hourlyRate: 3500,
+        teachingMode: 'both' as const
+      };
+      const nextTutorData: RegisteredTutorData = {
+        ...currentTutor,
+        houseNumber: split.houseNumber,
+        streetName: split.streetName,
+        address: split.fullAddress || currentTutor.address || '',
+        landmark: String(existingLandmark || '').trim(),
+        city: String(existingCity || classified.city).trim(),
+        state: String(existingState || classified.state).trim(),
+        zoneId: classified.zoneId,
+        zoneName: classified.zoneName,
+        corridor: classified.corridor,
+        zoneTier: classified.zoneTier,
+        lat: classified.lat,
+        lng: classified.lng,
+        locationSource,
+        ...(locationConfirmedAt ? { locationConfirmedAt } : {}),
+        manualProfileOverrideAt: nowIso
+      };
+      nextProfile = { ...currentUserProfile, tutorData: nextTutorData };
+      await updateUserRecord(currentUserProfile.id, { tutorData: nextTutorData });
+    }
+
+    const authHeaders = await getFirebaseAuthHeaders().catch(() => ({}));
+    void fetch('/api/users/sync-profile', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+        ...getSecurityHeaders({ userId: nextProfile.id, userEmail: nextProfile.email || undefined })
+      },
+      body: JSON.stringify({ profile: nextProfile })
+    }).catch(() => {});
+
+    return { success: true, zoneName: classified.zoneName, zoneTier: classified.zoneTier };
   };
 
   const saveTutorVerification = (data: TutorVerificationDetails) => {
@@ -6841,6 +7514,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .trim()
         .toUpperCase();
 
+      const stuSplit = splitStructuredAddress(
+        profileData.address,
+        profileData.houseNumber,
+        profileData.streetName
+      );
+      const stuClassified = classifyNigerianZoneAndTier({
+        houseNumber: stuSplit.houseNumber,
+        streetName: stuSplit.streetName,
+        address: stuSplit.fullAddress,
+        landmark: profileData.landmark,
+        school: profileData.schoolName || profileData.school,
+        city: profileData.city,
+        state: profileData.state,
+        zoneId: profileData.zoneId
+      });
+      const stuNowIso = new Date().toISOString();
+      const stuConfirmed = Boolean(
+        stuSplit.streetName || profileData.landmark || profileData.city || profileData.state
+      );
+
       const freshStudent: StudentProfile = {
         id: newId,
         name: fullName,
@@ -6861,7 +7554,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         studentLinkCode: profileData.studentLinkCode ? String(profileData.studentLinkCode).trim().toUpperCase() : undefined,
         referredByCode: candidateRefCode || undefined,
         referralAttributedAt: candidateRefCode ? new Date().toISOString() : undefined,
-        aspirantRewardStatus: 'not_eligible'
+        aspirantRewardStatus: 'not_eligible',
+        houseNumber: stuSplit.houseNumber || '',
+        streetName: stuSplit.streetName || '',
+        address: stuSplit.fullAddress || '',
+        landmark: String(profileData.landmark || '').trim(),
+        city: String(profileData.city || stuClassified.city).trim(),
+        state: String(profileData.state || stuClassified.state).trim(),
+        zoneId: stuClassified.zoneId,
+        zoneName: stuClassified.zoneName,
+        corridor: stuClassified.corridor,
+        zoneTier: stuClassified.zoneTier,
+        lat: stuClassified.lat,
+        lng: stuClassified.lng,
+        locationSource: stuConfirmed ? 'user_signup' : 'auto_allocated',
+        ...(stuConfirmed ? { locationConfirmedAt: stuNowIso } : {})
       };
       newProfile.studentData = freshStudent;
       setStudent(freshStudent);
@@ -7022,11 +7729,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .catch(() => {});
       }
     } else if (role === 'parent') {
-      newProfile.parentData = {
+      const parentSplit = splitStructuredAddress(
+        profileData.address,
+        profileData.houseNumber,
+        profileData.streetName
+      );
+      const parentClassified = classifyNigerianZoneAndTier({
+        houseNumber: parentSplit.houseNumber,
+        streetName: parentSplit.streetName,
+        address: parentSplit.fullAddress,
+        landmark: profileData.landmark,
+        city: profileData.city || profileData.cityOrLga,
+        state: profileData.state || profileData.stateOfResidence,
+        zoneId: profileData.zoneId
+      });
+      const parentNowIso = new Date().toISOString();
+      const parentHasExplicitLoc = Boolean(
+        parentSplit.streetName || profileData.landmark || profileData.city || profileData.cityOrLga
+      );
+      const freshParentData = {
         phone: profileData.phone || '',
         wardName: profileData.wardName || '',
-        pin: profileData.pin || ''
+        pin: profileData.pin || '',
+        houseNumber: parentSplit.houseNumber || '',
+        streetName: parentSplit.streetName || '',
+        landmark: String(profileData.landmark || '').trim(),
+        cityOrLga: String(profileData.cityOrLga || profileData.city || parentClassified.city).trim(),
+        stateOfResidence: String(profileData.stateOfResidence || profileData.state || parentClassified.state).trim(),
+        zoneId: parentClassified.zoneId,
+        zoneName: parentClassified.zoneName,
+        corridor: parentClassified.corridor,
+        zoneTier: parentClassified.zoneTier,
+        lat: parentClassified.lat,
+        lng: parentClassified.lng,
+        locationSource: (parentHasExplicitLoc ? 'user_signup' : 'auto_allocated') as 'user_signup' | 'auto_allocated',
+        ...(parentHasExplicitLoc ? { locationConfirmedAt: parentNowIso } : {})
       };
+      newProfile.parentData = freshParentData;
+      if (parentSplit.streetName || parentSplit.fullAddress) {
+        const verifiedAddr: VerifiedAddress = {
+          houseNumber: parentSplit.houseNumber,
+          streetName: parentSplit.streetName,
+          street: parentSplit.fullAddress || parentSplit.streetName,
+          lga: freshParentData.cityOrLga || parentClassified.city,
+          city: freshParentData.cityOrLga || parentClassified.city,
+          state: freshParentData.stateOfResidence || parentClassified.state,
+          landmark: freshParentData.landmark || parentClassified.zoneName,
+          phone: profileData.phone || '',
+          parentPhone: profileData.phone || '',
+          zoneId: parentClassified.zoneId,
+          zoneName: parentClassified.zoneName,
+          corridor: parentClassified.corridor,
+          zoneTier: parentClassified.zoneTier,
+          lat: parentClassified.lat,
+          lng: parentClassified.lng,
+          locationConfirmedAt: parentHasExplicitLoc ? parentNowIso : undefined,
+          verifiedAt: parentNowIso
+        };
+        setVerifiedAddress(verifiedAddr);
+        safeSetItem('sc_verified_address', JSON.stringify(verifiedAddr));
+      }
       const freshWallet: ParentWallet = {
         balanceNaira: 0,
         pin: profileData.pin || '',
@@ -7098,15 +7860,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           profileData.bio ||
           `${resolvedTutorSpec} educator specializing in WAEC distinctions, JAMB drills, and student-centered conceptual learning.`,
         tagline: profileData.tagline || `${resolvedTutorSpec} Specialist Educator`,
-        city: String(profileData.city || 'Benin City').trim(),
-        state: String(profileData.state || 'Edo').trim(),
-        address: String(profileData.address || '').trim(),
+        city: String(profileData.city || '').trim() || 'Benin City',
+        state: String(profileData.state || '').trim() || 'Edo',
+        houseNumber: splitStructuredAddress(profileData.address, profileData.houseNumber, profileData.streetName).houseNumber,
+        streetName: splitStructuredAddress(profileData.address, profileData.houseNumber, profileData.streetName).streetName,
+        address: composeStructuredAddress(profileData.houseNumber, profileData.streetName, profileData.address),
         landmark: String(profileData.landmark || '').trim(),
         zoneId: profileData.zoneId,
         zoneName: profileData.zoneName,
         corridor: profileData.corridor,
+        zoneTier: profileData.zoneTier,
         lat: typeof profileData.lat === 'number' ? profileData.lat : undefined,
         lng: typeof profileData.lng === 'number' ? profileData.lng : undefined,
+        locationSource:
+          profileData.streetName || profileData.address || profileData.landmark ? 'user_signup' : 'auto_allocated',
+        ...(profileData.streetName || profileData.address || profileData.landmark
+          ? { locationConfirmedAt: nowIso }
+          : {}),
         nin: profileData.nin || '',
         idDocumentUrl: profileData.idDocumentUrl || '',
         cvResumeUrl: profileData.cvResumeUrl || '',
@@ -9226,7 +9996,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       resetPinFailures(`phone-pin:${normalizedPhone}`);
-      const profile: RegisteredUserProfile = payload.userProfile;
+      const profile = autoAllocateUserLocation(payload.userProfile as RegisteredUserProfile).user;
       if (payload.sessionToken) {
         setUserSessionToken(payload.sessionToken);
       }
@@ -9235,15 +10005,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       safeSetItem('sc_user_profile', JSON.stringify(profile));
 
       if (profile.role === 'student' && (payload.studentData || profile.studentData)) {
-        const hydratedStudent: StudentProfile = {
+        const rawMergedStu: StudentProfile = {
           ...INITIAL_EMPTY_STUDENT,
           ...(payload.studentData || profile.studentData),
           id: profile.id,
           name: profile.fullName,
           isGuestTrial: false
         };
+        const allocStu = autoAllocateUserLocation({ role: 'student', studentData: rawMergedStu });
+        const hydratedStudent = allocStu.user.studentData || rawMergedStu;
         setStudent(hydratedStudent);
         safeSetItem('sc_student', JSON.stringify(hydratedStudent));
+      }
+      if (profile.role === 'parent' && profile.parentData?.streetName) {
+        const pd = profile.parentData;
+        const syncedAddr: VerifiedAddress = {
+          houseNumber: pd.houseNumber || '',
+          streetName: pd.streetName || '',
+          street: composeStructuredAddress(pd.houseNumber, pd.streetName),
+          lga: pd.cityOrLga || '',
+          city: pd.cityOrLga || '',
+          state: pd.stateOfResidence || '',
+          landmark: pd.landmark || '',
+          phone: pd.phone || '',
+          parentPhone: pd.phone || '',
+          zoneId: pd.zoneId,
+          zoneName: pd.zoneName,
+          corridor: pd.corridor,
+          zoneTier: pd.zoneTier,
+          lat: pd.lat,
+          lng: pd.lng,
+          locationConfirmedAt: pd.locationConfirmedAt,
+          verifiedAt: pd.locationConfirmedAt || new Date().toISOString()
+        };
+        setVerifiedAddress(syncedAddr);
+        safeSetItem('sc_verified_address', JSON.stringify(syncedAddr));
       }
 
       setGuestTrial(null);
@@ -10105,7 +10901,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn('Could not sync user update to Firestore:', err);
         });
       } else {
-        const allowedOwnerKeys = ['fullName', 'avatarUrl', 'parentData', 'tutorData', 'legalConsent'] as const;
+        const allowedOwnerKeys = ['fullName', 'avatarUrl', 'studentData', 'parentData', 'tutorData', 'legalConsent'] as const;
         const safeOwnerUpdates: Partial<RegisteredUserProfile> = {};
         for (const key of allowedOwnerKeys) {
           if (updates[key] !== undefined) {
@@ -11496,6 +12292,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAuthenticated,
         verifiedAddress,
         saveVerifiedAddress,
+        updateUserLocationProfile,
         tutorVerification,
         saveTutorVerification,
         registerNewUser,
@@ -11586,6 +12383,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         acceptUserAgreement,
         activeTutorChatId,
         setActiveTutorChatId,
+        isTutorChatDrawerOpen,
+        activeTutorChatMeta,
+        openTutorChat,
+        closeTutorChat,
+        chatThreads,
         chatMessages,
         sendChatMessage,
         activeClassroomSession,

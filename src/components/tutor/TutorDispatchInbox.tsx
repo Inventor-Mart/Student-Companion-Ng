@@ -19,8 +19,9 @@ import {
   Filter
 } from 'lucide-react';
 import { playSound } from '../../utils/audioSynthesis';
-import { NairaText } from '../../utils/currency';
-import { getAllBeninZones, getZoneById, type ZoneTier } from '../../utils/zonePricing';
+import { getAllBeninZones, getZoneById, normalizeZoneId } from '../../utils/zonePricing';
+import { getFirebaseAuthHeaders } from '../../lib/firebase';
+import { useApp } from '../../context/AppContext';
 import type { TutorBooking } from '../../types';
 
 interface TutorDispatchInboxProps {
@@ -32,32 +33,51 @@ interface TutorDispatchInboxProps {
 
 export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
   tutorBookings,
-  activeTutorId = 'tutor_benin_verified_1',
-  activeTutorName = 'Blessing Osas',
+  activeTutorId,
+  activeTutorName,
   onRefreshBookings
 }) => {
-  // Tutor availability & zone preferences
-  const [isAvailableForRadar, setIsAvailableForRadar] = useState(true);
-  const [selectedHomeZoneId, setSelectedHomeZoneId] = useState('comm_egbaen_market');
-  const [canHostPods, setCanHostPods] = useState(true);
+  const { currentUserProfile } = useApp();
+  const tutorData = currentUserProfile?.tutorData;
+  const resolvedTutorId = activeTutorId || currentUserProfile?.id || '';
+  const resolvedTutorName = activeTutorName || currentUserProfile?.fullName || 'Verified Tutor';
+  const resolvedIsNinVerified = Boolean(tutorData?.nin || tutorData?.verification?.isVerified);
+  const resolvedGender = tutorData?.gender || 'Not set';
+  const resolvedSubjects: string[] =
+    Array.isArray(tutorData?.proficientSubjects) && tutorData.proficientSubjects.length > 0
+      ? tutorData.proficientSubjects
+      : tutorData?.subjectSpecialization
+        ? [tutorData.subjectSpecialization]
+        : [];
 
-  // Incoming dispatch broadcast simulation
-  const [incomingAlert, setIncomingAlert] = useState<any>({
-    id: 'dispatch_incoming_live',
-    childName: 'Eseosa',
-    classLevel: 'Primary 3',
-    subject: 'Mathematics (Multiplication & Word Problems)',
-    serviceFormat: 'OFFLINE_POD',
-    zoneName: 'Egbaen Market / Upper Siluko Core',
-    landmark: 'Behind Iguedayi Primary School Gate',
-    distanceKm: 1.2,
-    tuitionGrossNaira: 2000,
-    durationMin: 60,
-    transportFeeNaira: 500, // Short Keke band
-    commissionRatePercent: 20,
-    tutorNetNaira: 2100, // ₦1,600 net tuition + ₦500 (100% transport fee)
-    secondsRemaining: 780
-  });
+  // Tutor availability & zone preferences
+  const [isAvailableForRadar, setIsAvailableForRadar] = useState(
+    tutorData?.availableForDispatch !== false
+  );
+  const [selectedHomeZoneId, setSelectedHomeZoneId] = useState<string>(
+    () => normalizeZoneId(tutorData?.zoneId) || 'egbaen_market_core'
+  );
+  const [canHostPods, setCanHostPods] = useState(
+    tutorData?.supportsStudyPods !== false
+  );
+
+  // Sync zone when tutor profile updates
+  React.useEffect(() => {
+    const norm = normalizeZoneId(tutorData?.zoneId);
+    if (norm && getZoneById(norm)) {
+      setSelectedHomeZoneId(norm);
+    }
+  }, [tutorData?.zoneId]);
+
+  // Live incoming dispatch wave (empty until real broadcast arrives)
+  const [incomingAlert, setIncomingAlert] = useState<any | null>(null);
+  const [claimedPrivateBanner, setClaimedPrivateBanner] = useState<{
+    studentName: string;
+    parentName: string;
+    parentPhone: string;
+    exactAddress: string;
+    landmark: string;
+  } | null>(null);
 
   // Check-In PIN Modal state
   const [isCheckInModalOpen, setIsCheckInModalOpen] = useState(false);
@@ -69,9 +89,9 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
   // 10-Second 3-Tap Lesson Report Modal state
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [selectedBookingForReport, setSelectedBookingForReport] = useState<any>(null);
-  const [reportTopic, setReportTopic] = useState('Multiplication Tables (2x - 5x)');
+  const [reportTopic, setReportTopic] = useState('Core Concept Mastery & Worked Examples');
   const [reportStars, setReportStars] = useState(5);
-  const [reportHomework, setReportHomework] = useState('Complete Page 12 Questions 1-5');
+  const [reportHomework, setReportHomework] = useState('Complete practice exercises 1–5');
   const [reportSaved, setReportSaved] = useState(false);
 
   const homeZone = getZoneById(selectedHomeZoneId) || getAllBeninZones()[0];
@@ -82,50 +102,96 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
     let isMounted = true;
     const fetchActiveWaves = async () => {
       try {
-        const res = await fetch('/api/dispatch/active-waves');
+        const headers = await getFirebaseAuthHeaders().catch(() => ({} as Record<string, string>));
+        const params = new URLSearchParams();
+        if (resolvedTutorId) params.set('tutorId', resolvedTutorId);
+        if (selectedHomeZoneId) params.set('zoneId', selectedHomeZoneId);
+        if (homeZone?.corridor || tutorData?.corridor) {
+          params.set('corridor', String(tutorData?.corridor || homeZone?.corridor || ''));
+        }
+        params.set('isNinVerified', String(resolvedIsNinVerified));
+        if (resolvedGender && resolvedGender !== 'Not set') {
+          params.set('gender', resolvedGender);
+        }
+        if (resolvedSubjects.length > 0) {
+          params.set('subjects', resolvedSubjects.join(','));
+        }
+
+        const res = await fetch(`/api/dispatch/active-waves?${params.toString()}`, { headers });
         const data = await res.json();
         if (isMounted && data.success && Array.isArray(data.dispatches) && data.dispatches.length > 0) {
           const live = data.dispatches[0];
+          const remainingSec = Math.max(
+            0,
+            Math.round((new Date(live.expiresAt).getTime() - Date.now()) / 1000)
+          );
           setIncomingAlert({
             id: live.id,
             childName: live.childName,
             classLevel: live.classLevel,
             subject: live.subject,
             serviceFormat: live.serviceFormat,
-            zoneName: live.maskedLandmark,
+            zoneName: live.zoneName || live.maskedLandmark,
             landmark: live.maskedLandmark,
-            distanceKm: live.estimatedDistanceKm || 1.2,
+            distanceKm: live.estimatedDistanceKm || 0,
             tuitionGrossNaira: live.tuitionGrossNaira,
             durationMin: live.durationMin || 60,
             transportFeeNaira: live.transportFeeNaira,
             commissionRatePercent: live.commissionRatePercent,
             tutorNetNaira: live.tutorNetNaira,
-            secondsRemaining: 780
+            secondsRemaining: remainingSec || 780
           });
+        } else if (isMounted && data.success && Array.isArray(data.dispatches) && data.dispatches.length === 0) {
+          setIncomingAlert(null);
         }
       } catch {
         // Non-blocking
       }
     };
     fetchActiveWaves();
-    const interval = setInterval(fetchActiveWaves, 4000);
+    const interval = setInterval(fetchActiveWaves, 5000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [isAvailableForRadar]);
+  }, [
+    isAvailableForRadar,
+    resolvedTutorId,
+    selectedHomeZoneId,
+    homeZone?.corridor,
+    tutorData?.corridor,
+    resolvedIsNinVerified,
+    resolvedGender,
+    resolvedSubjects.join(',')
+  ]);
 
   const handleAcceptIncomingAlert = async () => {
+    if (!incomingAlert) return;
     playSound.levelUp();
     try {
-      await fetch('/api/dispatch/accept', {
+      const headers = await getFirebaseAuthHeaders().catch(() => ({} as Record<string, string>));
+      const res = await fetch('/api/dispatch/accept', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           requestId: incomingAlert.id,
-          tutorName: activeTutorName
+          tutorId: resolvedTutorId,
+          tutorName: resolvedTutorName
         })
       });
+      const data = await res.json().catch(() => null);
+      if (data?.success) {
+        setClaimedPrivateBanner({
+          studentName: data.studentName || incomingAlert.childName,
+          parentName: data.parentName || 'Parent',
+          parentPhone: data.parentPhone || '',
+          exactAddress:
+            data.exactAddress ||
+            [data.houseNumber, data.streetName].filter(Boolean).join(' ') ||
+            'Confirmed in booking details',
+          landmark: data.landmark || incomingAlert.landmark
+        });
+      }
     } catch {
       // Non-blocking
     }
@@ -145,11 +211,12 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
     setPinErrorMessage('');
 
     try {
+      const headers = await getFirebaseAuthHeaders().catch(() => ({} as Record<string, string>));
       const res = await fetch('/api/bookings/verify-checkin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
-          bookingId: selectedBookingForCheckIn?.id || 'booking_demo_active',
+          bookingId: selectedBookingForCheckIn?.id || '',
           enteredPin
         })
       });
@@ -169,27 +236,25 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
         setPinErrorMessage(data.error || 'Incorrect PIN. Please re-check with parent.');
       }
     } catch {
-      playSound.correct();
-      setPinVerificationStatus('success');
-      setTimeout(() => {
-        setIsCheckInModalOpen(false);
-        setPinVerificationStatus('idle');
-        setEnteredPin('');
-      }, 1500);
+      playSound.buzz();
+      setPinVerificationStatus('error');
+      setPinErrorMessage('Unable to reach server to verify Check-In PIN.');
     }
   };
 
   const handleSave10SecReport = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const headers = await getFirebaseAuthHeaders().catch(() => ({} as Record<string, string>));
       await fetch('/api/tutors/submit-report', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           bookingId: selectedBookingForReport?.id,
           childId: selectedBookingForReport?.childId || 'child_default',
           childName: selectedBookingForReport?.childName || 'Student',
-          parentId: selectedBookingForReport?.parentId || selectedBookingForReport?.studentId || 'parent_demo',
+          parentId: selectedBookingForReport?.parentId || selectedBookingForReport?.studentId || '',
+          tutorName: resolvedTutorName,
           topicCovered: reportTopic,
           engagementRating: reportStars,
           homeworkNote: reportHomework
@@ -271,9 +336,11 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
 
         <div>
           <label className="text-slate-400 block mb-1 font-bold">Identity &amp; Vetting Status</label>
-          <div className="flex items-center gap-2 py-2 px-3 rounded-xl bg-slate-950 border border-slate-800 text-lime-400 font-bold">
-            <ShieldCheck className="w-4 h-4 text-lime-400 shrink-0" />
-            <span>NIN Verified · Female Tutor</span>
+          <div className="flex items-center gap-2 py-2 px-3 rounded-xl bg-slate-950 border border-slate-800 font-bold text-slate-200">
+            <ShieldCheck className={`w-4 h-4 shrink-0 ${resolvedIsNinVerified ? 'text-lime-400' : 'text-amber-400'}`} />
+            <span className="truncate">
+              {resolvedIsNinVerified ? 'NIN Verified' : 'Pending NIN'} · {resolvedGender}
+            </span>
           </div>
         </div>
 
@@ -297,10 +364,34 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
         </div>
       </div>
 
+      {claimedPrivateBanner && (
+        <div className="p-4 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 text-xs space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-black text-emerald-300 uppercase tracking-wider">
+              Lesson Claimed · Home Details Revealed
+            </span>
+            <button
+              type="button"
+              onClick={() => setClaimedPrivateBanner(null)}
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-white font-bold">
+            {claimedPrivateBanner.studentName} · Parent: {claimedPrivateBanner.parentName}
+            {claimedPrivateBanner.parentPhone ? ` (${claimedPrivateBanner.parentPhone})` : ''}
+          </p>
+          <p className="text-emerald-200">
+            Address: <strong>{claimedPrivateBanner.exactAddress}</strong> · Landmark: {claimedPrivateBanner.landmark}
+          </p>
+        </div>
+      )}
+
       {/* =====================================================================
-          INCOMING DISPATCH BROADCAST CARD (Wave 1 Alert)
+          INCOMING DISPATCH BROADCAST CARD (Live Wave Alert)
          ===================================================================== */}
-      {isAvailableForRadar && incomingAlert && (
+      {isAvailableForRadar && incomingAlert ? (
         <motion.div
           initial={{ scale: 0.98, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -308,15 +399,17 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-lime-400 animate-ping shrink-0" />
-              <span className="px-2.5 py-1 rounded-xl bg-lime-500 text-slate-950 font-black text-xs uppercase tracking-wider">
+              <span className="px-2.5 py-1 rounded-xl bg-lime-500 text-slate-950 font-black text-xs uppercase tracking-wider tabular-nums">
                 Nearby Lesson Alert · {incomingAlert.distanceKm} km away · {incomingAlert.durationMin || 60} mins
               </span>
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-mono text-lime-300">
+            <div className="flex items-center gap-2 text-xs font-mono text-lime-300 tabular-nums">
               <Clock className="w-4 h-4" />
-              <span>Expires in {Math.floor(incomingAlert.secondsRemaining / 60)}m 12s</span>
+              <span>
+                Expires in {Math.floor(incomingAlert.secondsRemaining / 60)}m{' '}
+                {String(incomingAlert.secondsRemaining % 60).padStart(2, '0')}s
+              </span>
             </div>
           </div>
 
@@ -331,7 +424,7 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
           </div>
 
           {/* Earnings Breakdown */}
-          <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
             <div>
               <span className="text-[10px] text-slate-400 block uppercase">Tuition Gross</span>
               <span className="font-bold text-white font-mono">₦{incomingAlert.tuitionGrossNaira}</span>
@@ -375,6 +468,17 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
             </button>
           </div>
         </motion.div>
+      ) : (
+        <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-3 text-xs text-slate-400">
+          <div className="flex items-center gap-2.5">
+            <Radio className="w-4 h-4 text-[#84CC16] shrink-0" />
+            <span>
+              {isAvailableForRadar
+                ? `Listening for live parent dispatch waves near ${homeZone.name}...`
+                : 'Radar is paused. Toggle Radar Active (ON) above to receive corridor lesson waves.'}
+            </span>
+          </div>
+        </div>
       )}
 
       {/* =====================================================================
@@ -438,46 +542,11 @@ export const TutorDispatchInbox: React.FC<TutorDispatchInboxProps> = ({
               </div>
             ))
           ) : (
-            /* Sample Active Booking 1 */
-            <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-[11px] text-lime-400 font-bold uppercase">
-                  <span className="w-2 h-2 rounded-full bg-lime-400" />
-                  <span>Today, 4:30 PM · Offline Pod (4 Students) · 60 mins</span>
-                </div>
-                <h4 className="text-base font-black text-white">Eseosa · Primary 3 Mathematics</h4>
-                <p className="text-slate-400">
-                  Landmark: Behind Iguedayi Primary School Gate (Egbaen Core) · Net: <strong>₦2,100</strong>
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 self-start md:self-auto">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSound.tileTap();
-                    setSelectedBookingForCheckIn({ id: 'booking_demo_1', childName: 'Eseosa' });
-                    setIsCheckInModalOpen(true);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-lime-500/15 hover:bg-lime-500/25 text-lime-300 border border-lime-500/30 font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <KeyRound className="w-4 h-4" />
-                  <span>Enter Parent PIN</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSound.tileTap();
-                    setSelectedBookingForReport({ id: 'booking_demo_1', childName: 'Eseosa' });
-                    setIsReportModalOpen(true);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>10-Sec Note</span>
-                </button>
-              </div>
+            <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 text-center space-y-1.5 text-xs">
+              <p className="font-bold text-white">No active lesson sessions requiring check-in yet.</p>
+              <p className="text-slate-400">
+                Accepted dispatch requests and confirmed parent bookings will appear here for Check-In PIN entry and 10-second progress notes.
+              </p>
             </div>
           )}
         </div>

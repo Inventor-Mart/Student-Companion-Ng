@@ -43,6 +43,7 @@ import { ShieldAlert, LogOut, X, Clock, Trash2, AlertTriangle, Lock, Sparkles, L
 import { AppUpdateGate, OTAModulePausedCard, PausedFeatureModal } from './components/common/AppUpdateGate';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { LegalAgreementModal } from './components/common/LegalAgreementModal';
+import { DirectTutorChatDrawer } from './components/chat/DirectTutorChatDrawer';
 import { hasAcceptedCurrentAgreement } from './utils/platformLegalAndFees';
 import { useBackHandler } from './lib/backNavigation';
 
@@ -800,6 +801,11 @@ const AppContent: React.FC = () => {
           </div>
         ) : (
           <VirtualClassroomModal />
+        )}
+
+        {/* Slide-Over 1-on-1 Direct Tutor Chat Drawer (Student & Parent Portals) */}
+        {isAuthenticated && (currentRole === 'student' || currentRole === 'parent') && (
+          <DirectTutorChatDrawer senderRole={currentRole === 'parent' ? 'parent' : 'student'} />
         )}
 
         {/* Global Paused Feature Notice Modal (for modal/action-triggered modules) */}

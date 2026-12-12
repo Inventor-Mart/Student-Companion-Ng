@@ -776,13 +776,16 @@ export function hasAppAuthHeader(headers?: Record<string, string> | null): boole
   return Boolean(headers.Authorization || headers['X-SC-Auth-Token']);
 }
 
-export async function getFirebaseAuthHeaders(): Promise<Record<string, string>> {
+export async function getFirebaseAuthHeaders(
+  extraHeaders?: Record<string, string>
+): Promise<Record<string, string>> {
+  const base = extraHeaders ? { ...extraHeaders } : {};
   try {
     const user = auth.currentUser;
     if (user) {
       const idToken = await user.getIdToken();
       if (idToken) {
-        return buildAppAuthHeader(idToken);
+        return { ...base, ...buildAppAuthHeader(idToken) };
       }
     }
   } catch {
@@ -792,16 +795,16 @@ export async function getFirebaseAuthHeaders(): Promise<Record<string, string>> 
     if (typeof window !== 'undefined') {
       const adminToken = window.sessionStorage.getItem('sc_ota_admin_token_v1');
       if (adminToken && adminToken.trim()) {
-        return buildAppAuthHeader(adminToken);
+        return { ...base, ...buildAppAuthHeader(adminToken) };
       }
       const userToken = window.sessionStorage.getItem(USER_SESSION_TOKEN_KEY);
       if (userToken && userToken.trim()) {
-        return buildAppAuthHeader(userToken);
+        return { ...base, ...buildAppAuthHeader(userToken) };
       }
     }
   } catch {
     // Ignore storage access errors
   }
-  return {};
+  return base;
 }
 

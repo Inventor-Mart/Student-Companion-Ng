@@ -69,7 +69,9 @@ export const PrimaryNurseryWorkspace: React.FC = () => {
   const [isAddChildOpen, setIsAddChildOpen] = useState<boolean>(false);
   const [newChildName, setNewChildName] = useState<string>('');
   const [newChildClass, setNewChildClass] = useState<string>('Primary 2');
-  const [newChildZoneId, setNewChildZoneId] = useState<string>('comm_egbaen_market');
+  const [newChildZoneId, setNewChildZoneId] = useState<string>(
+    currentUserProfile?.parentData?.zoneId || 'egbaen_market_core'
+  );
   const [newChildSubjects, setNewChildSubjects] = useState<string>('Phonics, Numeracy, Reading');
 
   // Parent-managed dispatch & pod modals
@@ -119,7 +121,9 @@ export const PrimaryNurseryWorkspace: React.FC = () => {
   }, [isAuthenticated, currentUserProfile?.id]);
 
   const activeChild = children.find((c) => c.id === activeChildId) || children[0] || null;
-  const activeZone = getZoneById(activeChild?.zoneId || 'comm_egbaen_market');
+  const activeZone = getZoneById(
+    activeChild?.zoneId || currentUserProfile?.parentData?.zoneId || 'egbaen_market_core'
+  );
 
   useEffect(() => {
     let mounted = true;

@@ -46,6 +46,7 @@ import { KGPrimaryLMSWorkspace } from './KGPrimaryLMSWorkspace';
 import { VoiceBookingConciergeModal } from './VoiceBookingConciergeModal';
 import { SmartDispatchRadarModal } from '../tutors/SmartDispatchRadarModal';
 import { StudyPodsExplorerModal } from '../pods/StudyPodsExplorerModal';
+import { LocationConfirmationCard } from '../common/LocationConfirmationCard';
 
 type ParentTab = 'overview' | 'kg_primary' | 'approvals' | 'community';
 type DetailSheet = 'wallet' | 'exam-prep' | 'championship' | 'academic' | 'transactions' | null;
@@ -58,6 +59,9 @@ export const ParentPortal: React.FC = () => {
     parentWallet,
     fundParentWallet,
     tutorBookings,
+    registeredTutors,
+    openTutorChat,
+    chatThreads,
     approveTutorBooking,
     rejectTutorBooking,
     student,
@@ -77,6 +81,8 @@ export const ParentPortal: React.FC = () => {
     pendingPortalTab,
     clearPendingPortalTab
   } = useApp();
+
+  const [tutorChatSearch, setTutorChatSearch] = useState('');
 
   const [enteredPin, setEnteredPin] = useState<string>('');
   const [pinError, setPinError] = useState<string>('');
@@ -811,6 +817,8 @@ export const ParentPortal: React.FC = () => {
             animate="visible"
             className="space-y-3.5"
           >
+            <LocationConfirmationCard role="parent" />
+
             {/* BENTO HERO: PARENT ESCROW WALLET (NGN) */}
             <motion.div
               variants={tileVariants}
@@ -1116,6 +1124,155 @@ export const ParentPortal: React.FC = () => {
                 <ArrowRight className="w-5 h-5 text-[#FF5B00] group-hover:translate-x-1 transition-transform shrink-0" />
               </div>
             </motion.div>
+
+            {/* DIRECT 1-ON-1 TUTOR CHAT (Booked, Matched & Marketplace Tutors) */}
+            <motion.div
+              variants={tileVariants}
+              className="rounded-3xl p-4 bg-[#14203D] border-2 border-[#84CC16]/45 shadow-xl space-y-3"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-[#84CC16]/20 border border-[#84CC16]/50 flex items-center justify-center text-[#84CC16] shrink-0">
+                    <MessageSquare className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-white tracking-tight">
+                      Direct 1-on-1 Tutor Chat
+                    </h3>
+                    <p className="text-[11px] text-slate-300">
+                      Message your booked, matched, or marketplace tutors directly
+                    </p>
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={tutorChatSearch}
+                  onChange={e => setTutorChatSearch(e.target.value)}
+                  placeholder="Search tutor or subject..."
+                  className="w-full sm:w-52 px-3 py-2 rounded-xl bg-[#0D1527] border border-slate-700 focus:border-[#84CC16] text-xs text-white placeholder-slate-400 focus:outline-none"
+                />
+              </div>
+
+              {(() => {
+                const contactMap = new Map<
+                  string,
+                  {
+                    id: string;
+                    name: string;
+                    avatarUrl?: string;
+                    subjects: string[];
+                    location?: string;
+                    relationTag: string;
+                    priority: number;
+                  }
+                >();
+
+                for (const b of tutorBookings) {
+                  if (!b.tutorId) continue;
+                  contactMap.set(b.tutorId, {
+                    id: b.tutorId,
+                    name: b.tutorName,
+                    avatarUrl: b.tutorPhoto,
+                    subjects: b.subject ? [b.subject] : [],
+                    relationTag: b.status === 'confirmed' ? 'Booked Tutor' : 'Pending Booking',
+                    priority: 3
+                  });
+                }
+
+                for (const th of chatThreads) {
+                  if (!th.tutorId) continue;
+                  const prev = contactMap.get(th.tutorId);
+                  contactMap.set(th.tutorId, {
+                    id: th.tutorId,
+                    name: th.tutorName || prev?.name || 'Verified Tutor',
+                    avatarUrl: prev?.avatarUrl,
+                    subjects: prev?.subjects || [],
+                    location: prev?.location,
+                    relationTag: prev?.relationTag || 'Recent Chat',
+                    priority: Math.max(prev?.priority || 0, 2)
+                  });
+                }
+
+                for (const t of registeredTutors) {
+                  const prev = contactMap.get(t.id);
+                  contactMap.set(t.id, {
+                    id: t.id,
+                    name: t.name,
+                    avatarUrl: t.avatarUrl || prev?.avatarUrl,
+                    subjects: t.subjects?.length ? t.subjects : prev?.subjects || [],
+                    location: t.zoneName || t.location,
+                    relationTag: prev?.relationTag || 'Marketplace Tutor',
+                    priority: prev?.priority || 1
+                  });
+                }
+
+                const q = tutorChatSearch.trim().toLowerCase();
+                const items = Array.from(contactMap.values())
+                  .filter(item => {
+                    if (!q) return true;
+                    return (
+                      item.name.toLowerCase().includes(q) ||
+                      item.subjects.some(s => s.toLowerCase().includes(q)) ||
+                      (item.location || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .sort((a, b) => b.priority - a.priority)
+                  .slice(0, 6);
+
+                if (items.length === 0) {
+                  return (
+                    <div className="bg-[#0D1527] rounded-2xl p-4 border border-slate-800 text-xs text-slate-400">
+                      No matching educators found. Once tutors register in your state or zone, you can message them here.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {items.map(item => (
+                      <div
+                        key={item.id}
+                        className="bg-[#0D1527] border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PersonaAvatar
+                            name={item.name}
+                            src={item.avatarUrl}
+                            alt={item.name}
+                            className="w-10 h-10 rounded-xl shrink-0"
+                            textClassName="text-xs"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-black text-white truncate">{item.name}</p>
+                            <p className="text-[11px] text-[#84CC16] font-semibold truncate">
+                              {item.relationTag}
+                              {item.subjects[0] ? ` · ${item.subjects[0]}` : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound.tileTap();
+                            openTutorChat(item.id, {
+                              tutorName: item.name,
+                              avatarUrl: item.avatarUrl,
+                              subjects: item.subjects,
+                              location: item.location
+                            });
+                          }}
+                          className="min-h-[44px] px-3 py-2 rounded-xl bg-[#FF5B00] hover:bg-[#e05000] text-white text-[11px] font-black transition-all shrink-0 cursor-pointer active:scale-95"
+                        >
+                          Message
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </motion.div>
           </motion.div>
         )}
 
@@ -1279,6 +1436,22 @@ export const ParentPortal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
+                            playSound.tileTap();
+                            openTutorChat(req.tutorId, {
+                              tutorName: req.tutorName,
+                              avatarUrl: req.tutorPhoto,
+                              subjects: req.subject ? [req.subject] : []
+                            });
+                          }}
+                          className="min-h-[44px] px-3 py-2 rounded-xl bg-[#14203D] hover:bg-[#1B2B50] text-[#84CC16] border border-[#84CC16]/40 text-xs font-bold transition-colors cursor-pointer"
+                          title="Message Tutor"
+                        >
+                          Chat
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
                             setBookingApprovalError(null);
                             const pinVal = (bookingApprovalPins[req.id] || '').trim();
                             const ok = approveTutorBooking(req.id, pinVal || undefined);
@@ -1289,7 +1462,7 @@ export const ParentPortal: React.FC = () => {
                               setBookingApprovalError('Enter valid 4-digit Parent PIN (and verify escrow funds) to approve.');
                             }
                           }}
-                          className="flex-1 py-2 px-3 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] text-slate-950 text-xs font-black transition-all shadow-md shadow-[#84CC16]/25 flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] text-slate-950 text-xs font-black transition-all shadow-md shadow-[#84CC16]/25 flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <ShieldCheck className="w-3.5 h-3.5" />
                           <span>Authorize PIN</span>

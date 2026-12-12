@@ -26,6 +26,10 @@ import { PersonaAvatar } from '../common/PersonaAvatar';
 import { TutorProfileView } from './TutorProfileView';
 import { NairaText } from '../../utils/currency';
 import { formatPrimaryDegreeSummary, formatTutorLocation } from '../../utils/nigerianSubjects';
+import {
+  rankTutorsForLearnerLocation,
+  type LearnerLocationSignal
+} from '../../utils/beninZoneMatcher';
 import { playSound } from '../../utils/audioSynthesis';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../utils/paystackConfig';
 import { motion } from 'motion/react';
@@ -94,7 +98,7 @@ export const TutorDiscovery: React.FC = () => {
   const {
     registeredTutors,
     createTutorBooking,
-    setActiveTutorChatId,
+    openTutorChat,
     setCurrentRole,
     student,
     verifiedAddress,
@@ -112,6 +116,7 @@ export const TutorDiscovery: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
+  const [zoneScope, setZoneScope] = useState<'all' | 'nearby'>('all');
   const [selectedTutorForBooking, setSelectedTutorForBooking] = useState<Tutor | null>(null);
   const [selectedTutorForProfile, setSelectedTutorForProfile] = useState<Tutor | null>(null);
 
@@ -191,7 +196,7 @@ export const TutorDiscovery: React.FC = () => {
         reviewCount: 0,
         hourlyRateNaira: td.hourlyRate || 3500,
         location: formatTutorLocation(td.city, td.state),
-        state: td.state || 'Lagos',
+        state: td.state || 'Edo',
         isNinVerified: Boolean(td.nin || td.verification?.isVerified),
         education:
           td.qualification && !/^other$/i.test(td.qualification)
@@ -202,9 +207,8 @@ export const TutorDiscovery: React.FC = () => {
         availableDays: ['Mondays', 'Wednesdays', 'Saturdays'],
         lat: typeof td.lat === 'number' ? td.lat : 6.3350,
         lng: typeof td.lng === 'number' ? td.lng : 5.6037,
-        address: td.address,
-        landmark: td.landmark,
         zoneId: td.zoneId,
+        zoneTier: td.zoneTier,
         zoneName: td.zoneName,
         corridor: td.corridor,
         experienceYears: td.experienceYearsRange === '5+ years' ? 6 : td.experienceYearsRange === '3-5 years' ? 4 : 2,
@@ -230,6 +234,20 @@ export const TutorDiscovery: React.FC = () => {
     return list;
   }, [registeredTutors, currentUserProfile]);
 
+  const learnerLocation = React.useMemo<LearnerLocationSignal>(() => {
+    const sd = currentUserProfile?.studentData || student;
+    const pd = currentUserProfile?.parentData;
+    return {
+      zoneId: verifiedAddress?.zoneId || sd?.zoneId || pd?.zoneId,
+      corridor: verifiedAddress?.corridor || sd?.corridor || pd?.corridor,
+      zoneTier: verifiedAddress?.zoneTier || sd?.zoneTier || pd?.zoneTier,
+      city: verifiedAddress?.city || verifiedAddress?.lga || sd?.city || pd?.cityOrLga,
+      state: verifiedAddress?.state || sd?.state || pd?.stateOfResidence,
+      lat: verifiedAddress?.lat ?? sd?.lat ?? pd?.lat,
+      lng: verifiedAddress?.lng ?? sd?.lng ?? pd?.lng
+    };
+  }, [verifiedAddress, student, currentUserProfile]);
+
   const subjects = React.useMemo(() => {
     const seen = new Set(baseFilterSubjects.map(s => s.toLowerCase()));
     const dynamicExtras: string[] = [];
@@ -245,21 +263,44 @@ export const TutorDiscovery: React.FC = () => {
     return [...baseFilterSubjects, ...dynamicExtras];
   }, [allTutors]);
 
-  const filteredTutors = allTutors.filter(tutor => {
-    const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      !q ||
-      tutor.name.toLowerCase().includes(q) ||
-      tutor.location.toLowerCase().includes(q) ||
-      tutor.tagline.toLowerCase().includes(q) ||
-      tutor.subjects.some(s => s.toLowerCase().includes(q));
+  const rankedTutors = React.useMemo(() => {
+    const baseFiltered = allTutors.filter(tutor => {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        !q ||
+        tutor.name.toLowerCase().includes(q) ||
+        tutor.location.toLowerCase().includes(q) ||
+        (tutor.zoneName || '').toLowerCase().includes(q) ||
+        (tutor.corridor || '').toLowerCase().includes(q) ||
+        tutor.tagline.toLowerCase().includes(q) ||
+        tutor.subjects.some(s => s.toLowerCase().includes(q));
 
-    const matchesSubject =
-      selectedSubject === 'All' ||
-      tutor.subjects.some(s => s.toLowerCase() === selectedSubject.toLowerCase());
+      const matchesSubject =
+        selectedSubject === 'All' ||
+        tutor.subjects.some(s => s.toLowerCase() === selectedSubject.toLowerCase());
 
-    return matchesSearch && matchesSubject;
-  });
+      return matchesSearch && matchesSubject;
+    });
+
+    const ranked = rankTutorsForLearnerLocation(
+      baseFiltered,
+      learnerLocation,
+      selectedSubject !== 'All' ? [selectedSubject] : undefined
+    );
+
+    if (zoneScope === 'nearby') {
+      return ranked.filter(
+        (t) =>
+          t._locationMatch.sameZone ||
+          t._locationMatch.sameCorridor ||
+          (t._locationMatch.distanceKm !== null && t._locationMatch.distanceKm <= 12) ||
+          t._locationMatch.sameState
+      );
+    }
+    return ranked;
+  }, [allTutors, searchQuery, selectedSubject, learnerLocation, zoneScope]);
+
+  const filteredTutors = rankedTutors;
 
   const handleConfirmBooking = async () => {
     playSound.tileTap();
@@ -273,7 +314,15 @@ export const TutorDiscovery: React.FC = () => {
       return;
     }
 
-    if (bookingType === 'physical' && !verifiedAddress) {
+    if (
+      bookingType === 'physical' &&
+      !(
+        verifiedAddress?.streetName ||
+        verifiedAddress?.street ||
+        student?.streetName ||
+        currentUserProfile?.parentData?.streetName
+      )
+    ) {
       setIsAddressModalOpen(true);
       return;
     }
@@ -640,6 +689,44 @@ export const TutorDiscovery: React.FC = () => {
               />
             </div>
 
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                <MapPin className="w-3.5 h-3.5 text-[#84CC16] shrink-0" />
+                <span>
+                  {learnerLocation.city || learnerLocation.state
+                    ? `Ranked for ${[learnerLocation.city, learnerLocation.state].filter(Boolean).join(', ')}${learnerLocation.zoneTier === 'COMMUNITY_ZONE' ? ' · Community Zone' : learnerLocation.zoneTier === 'STANDARD_URBAN' ? ' · Urban Tier' : ''}`
+                    : 'Ranked by zone, corridor & verified credentials'}
+                </span>
+              </div>
+
+              <div className="inline-flex items-center bg-[#14203D] border border-slate-800 rounded-xl p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    setZoneScope('all');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                    zoneScope === 'all' ? 'bg-[#84CC16] text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  All Nigeria
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    setZoneScope('nearby');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                    zoneScope === 'nearby' ? 'bg-[#84CC16] text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Near My Zone
+                </button>
+              </div>
+            </div>
+
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
               {subjects.map(s => {
                 const isActive = selectedSubject === s;
@@ -676,8 +763,13 @@ export const TutorDiscovery: React.FC = () => {
               }}
               onOpenChat={(tutorId: string) => {
                 playSound.tileTap();
-                setActiveTutorChatId(tutorId);
-                setCurrentRole('tutor');
+                const matched = filteredTutors.find(t => t.id === tutorId);
+                openTutorChat(tutorId, {
+                  tutorName: matched?.name,
+                  avatarUrl: matched?.avatarUrl,
+                  subjects: matched?.subjects,
+                  location: matched?.zoneName || matched?.location
+                });
               }}
               onViewProfile={(tutor: Tutor) => {
                 playSound.tileTap();
@@ -752,17 +844,31 @@ export const TutorDiscovery: React.FC = () => {
                         </div>
                         <p className="text-[11px] text-slate-300 truncate mt-0.5 font-medium">{tutor.tagline}</p>
 
-                        <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-1">
-                          <span className="flex items-center gap-1 text-amber-400 font-bold">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-1 flex-wrap">
+                          <span className="flex items-center gap-1 text-amber-400 font-bold tabular-nums">
                             <Star className="w-3.5 h-3.5 fill-amber-400" />
                             {tutor.rating}
                           </span>
-                          <span>({tutor.reviewCount})</span>
+                          <span className="tabular-nums">({tutor.reviewCount})</span>
                           <span>·</span>
                           <span className="flex items-center gap-1 truncate">
-                            <MapPin className="w-3 h-3 text-[#FF5B00]" />
-                            {tutor.location}
+                            <MapPin className="w-3 h-3 text-[#FF5B00] shrink-0" />
+                            {tutor.zoneName || tutor.location}
                           </span>
+                          {tutor._locationMatch.matchLabel && (
+                            <>
+                              <span>·</span>
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  tutor._locationMatch.sameZone || tutor._locationMatch.sameCorridor
+                                    ? 'text-[#84CC16]'
+                                    : 'text-slate-300'
+                                }`}
+                              >
+                                {tutor._locationMatch.matchLabel}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -806,10 +912,15 @@ export const TutorDiscovery: React.FC = () => {
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => {
                           playSound.tileTap();
-                          setActiveTutorChatId(tutor.id);
-                          setCurrentRole('tutor');
+                          openTutorChat(tutor.id, {
+                            tutorName: tutor.name,
+                            avatarUrl: tutor.avatarUrl,
+                            subjects: tutor.subjects,
+                            location: tutor.zoneName || tutor.location
+                          });
                         }}
                         className="p-2 rounded-xl bg-[#101C34] hover:bg-[#1B2B50] text-slate-300 border border-slate-700 transition-colors cursor-pointer active:scale-95"
                         title="In-App Chat"
@@ -985,7 +1096,12 @@ export const TutorDiscovery: React.FC = () => {
                         <div className="p-2 rounded-xl bg-emerald-950/60 border border-emerald-800/60 flex items-center justify-between text-[11px] text-emerald-300">
                           <div>
                             <span className="font-bold block">✓ Verified Home Address:</span>
-                            <span>{verifiedAddress.street}, {verifiedAddress.lga}</span>
+                            <span>
+                              {[verifiedAddress.houseNumber, verifiedAddress.streetName || verifiedAddress.street]
+                                .filter(Boolean)
+                                .join(' ')}
+                              {verifiedAddress.city || verifiedAddress.lga ? `, ${verifiedAddress.city || verifiedAddress.lga}` : ''}
+                            </span>
                           </div>
                           <button
                             type="button"

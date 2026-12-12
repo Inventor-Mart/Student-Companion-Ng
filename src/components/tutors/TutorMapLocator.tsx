@@ -19,8 +19,10 @@ import {
   Layers,
   Sparkles
 } from 'lucide-react';
-import { NairaText, NairaSign } from '../../utils/currency';
+import { NairaText } from '../../utils/currency';
 import { formatDisplayLocationWithState } from '../../utils/nigerianSubjects';
+import { calculateCoordsRoadDistanceKm } from '../../utils/zonePricing';
+import { useApp } from '../../context/AppContext';
 import { PersonaAvatar } from '../common/PersonaAvatar';
 
 interface TutorMapLocatorProps {
@@ -33,6 +35,7 @@ interface TutorMapLocatorProps {
 // Nigerian Education Hubs
 const NIGERIAN_HUBS = [
   { name: 'All Nigeria', center: { lat: 9.0820, lng: 8.6753 }, zoom: 6 },
+  { name: 'Benin City (Edo)', center: { lat: 6.3350, lng: 5.6037 }, zoom: 12 },
   { name: 'Lagos', center: { lat: 6.5244, lng: 3.3792 }, zoom: 11 },
   { name: 'Abuja (FCT)', center: { lat: 9.0765, lng: 7.3986 }, zoom: 11 },
   { name: 'Ibadan (Oyo)', center: { lat: 7.3775, lng: 3.9470 }, zoom: 11 },
@@ -42,17 +45,7 @@ const NIGERIAN_HUBS = [
 ];
 
 function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371; // Radius of the Earth in km
-  const dLat = (lat2 - lat1) * (Math.PI / 180);
-  const dLon = (lon2 - lon1) * (Math.PI / 180);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * (Math.PI / 180)) *
-      Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 10) / 10;
+  return calculateCoordsRoadDistanceKm(lat1, lon1, lat2, lon2);
 }
 
 export const TutorMapLocator: React.FC<TutorMapLocatorProps> = ({
@@ -90,9 +83,77 @@ export const TutorMapLocator: React.FC<TutorMapLocatorProps> = ({
     };
   }, [buildApiKey]);
 
-  const [selectedHub, setSelectedHub] = useState(NIGERIAN_HUBS[0]);
+  const { verifiedAddress, student, currentUserProfile } = useApp();
+
+  const learnerFallbackCoords = useMemo(() => {
+    const lat =
+      verifiedAddress?.lat ??
+      student?.lat ??
+      currentUserProfile?.parentData?.lat ??
+      currentUserProfile?.studentData?.lat;
+    const lng =
+      verifiedAddress?.lng ??
+      student?.lng ??
+      currentUserProfile?.parentData?.lng ??
+      currentUserProfile?.studentData?.lng;
+    const state =
+      verifiedAddress?.state ||
+      student?.state ||
+      currentUserProfile?.parentData?.stateOfResidence ||
+      currentUserProfile?.studentData?.state ||
+      '';
+    const city =
+      verifiedAddress?.city ||
+      student?.city ||
+      currentUserProfile?.parentData?.cityOrLga ||
+      currentUserProfile?.studentData?.city ||
+      '';
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      return { lat, lng, label: city ? `${city}${state ? `, ${state}` : ''}` : state || 'Your Saved Zone' };
+    }
+    return { lat: 6.3350, lng: 5.6037, label: 'Benin City hub' };
+  }, [verifiedAddress, student, currentUserProfile]);
+
+  const initialHub = useMemo(() => {
+    const stateLower = String(
+      verifiedAddress?.state ||
+        student?.state ||
+        currentUserProfile?.parentData?.stateOfResidence ||
+        currentUserProfile?.studentData?.state ||
+        ''
+    ).toLowerCase();
+    const cityLower = String(
+      verifiedAddress?.city ||
+        student?.city ||
+        currentUserProfile?.parentData?.cityOrLga ||
+        currentUserProfile?.studentData?.city ||
+        ''
+    ).toLowerCase();
+    if (stateLower.includes('edo') || cityLower.includes('benin')) return NIGERIAN_HUBS[1];
+    if (stateLower.includes('lagos')) return NIGERIAN_HUBS[2];
+    if (stateLower.includes('abuja') || stateLower.includes('fct')) return NIGERIAN_HUBS[3];
+    if (stateLower.includes('oyo') || cityLower.includes('ibadan')) return NIGERIAN_HUBS[4];
+    if (stateLower.includes('rivers') || cityLower.includes('port harcourt')) return NIGERIAN_HUBS[5];
+    if (stateLower.includes('enugu')) return NIGERIAN_HUBS[6];
+    if (stateLower.includes('kano')) return NIGERIAN_HUBS[7];
+    return NIGERIAN_HUBS[1];
+  }, [verifiedAddress, student, currentUserProfile]);
+
+  const [selectedHub, setSelectedHub] = useState(initialHub);
   const [selectedTutor, setSelectedTutor] = useState<Tutor | null>(null);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(() => {
+    const lat =
+      verifiedAddress?.lat ??
+      student?.lat ??
+      currentUserProfile?.parentData?.lat ??
+      currentUserProfile?.studentData?.lat;
+    const lng =
+      verifiedAddress?.lng ??
+      student?.lng ??
+      currentUserProfile?.parentData?.lng ??
+      currentUserProfile?.studentData?.lng;
+    return typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : null;
+  });
   const [locationStatus, setLocationStatus] = useState<string>('');
   const [maxDistanceKm, setMaxDistanceKm] = useState<number>(100);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('All');
@@ -100,7 +161,8 @@ export const TutorMapLocator: React.FC<TutorMapLocatorProps> = ({
   // Handle Geolocation
   const handleDetectLocation = useCallback(() => {
     if (!navigator.geolocation) {
-      setLocationStatus('Geolocation is not supported by your browser');
+      setUserLocation({ lat: learnerFallbackCoords.lat, lng: learnerFallbackCoords.lng });
+      setLocationStatus(`Centered on ${learnerFallbackCoords.label} (browser GPS unavailable).`);
       return;
     }
 
@@ -112,20 +174,25 @@ export const TutorMapLocator: React.FC<TutorMapLocatorProps> = ({
           lng: pos.coords.longitude,
         };
         setUserLocation(coords);
+        setSelectedHub({ name: 'Your Location', center: coords, zoom: 13 });
         setLocationStatus('GPS Located! Showing closest home tutors.');
       },
       (_err) => {
-        // Fallback to Lagos center
-        setUserLocation({ lat: 6.5244, lng: 3.3792 });
-        setLocationStatus('Defaulted to Lagos hub (GPS permission denied or timeout).');
+        setUserLocation({ lat: learnerFallbackCoords.lat, lng: learnerFallbackCoords.lng });
+        setSelectedHub({
+          name: learnerFallbackCoords.label,
+          center: { lat: learnerFallbackCoords.lat, lng: learnerFallbackCoords.lng },
+          zoom: 12,
+        });
+        setLocationStatus(`Centered on ${learnerFallbackCoords.label} (GPS permission denied or timeout).`);
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
-  }, []);
+  }, [learnerFallbackCoords]);
 
-  // Filter tutors by subject and distance if location detected
+  // Filter and sort tutors nearest-first by subject and distance
   const filteredTutors = useMemo(() => {
-    return tutors.filter((t) => {
+    const matching = tutors.filter((t) => {
       const matchSubject =
         selectedSubjectFilter === 'All' || t.subjects.includes(selectedSubjectFilter);
 
@@ -134,6 +201,12 @@ export const TutorMapLocator: React.FC<TutorMapLocatorProps> = ({
       const dist = calculateDistanceKm(userLocation.lat, userLocation.lng, t.lat, t.lng);
       return matchSubject && dist <= maxDistanceKm;
     });
+    if (!userLocation) return matching;
+    return [...matching].sort(
+      (a, b) =>
+        calculateDistanceKm(userLocation.lat, userLocation.lng, a.lat, a.lng) -
+        calculateDistanceKm(userLocation.lat, userLocation.lng, b.lat, b.lng)
+    );
   }, [tutors, selectedSubjectFilter, userLocation, maxDistanceKm]);
 
   // Unique subjects for filter

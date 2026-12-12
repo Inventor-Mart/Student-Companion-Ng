@@ -156,6 +156,98 @@
         "addOns": {
           "type": "object",
           "description": "Unlocked student add-on feature entitlements"
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Guest trial start ISO timestamp"
+        },
+        "trialExpiresAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Guest trial expiry ISO timestamp"
+        },
+        "isGuestTrial": {
+          "type": "boolean",
+          "description": "Whether student profile originated from guest trial"
+        },
+        "lockedClassLevel": {
+          "type": "string",
+          "enum": ["JSS 1", "JSS 2", "JSS 3", "SS 1", "SS 2", "SS 3", "University Aspirant"],
+          "description": "Guest trial locked class level"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Student contact phone number"
+        },
+        "houseNumber": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Private house or flat number"
+        },
+        "streetName": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Private street or close name"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 250,
+          "description": "Composed street address"
+        },
+        "landmark": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Nearest bus stop or neighborhood landmark"
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "City or LGA"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Nigerian state of residence"
+        },
+        "zoneId": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Normalized geographic zone identifier"
+        },
+        "zoneName": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Human-readable zone label"
+        },
+        "corridor": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Urban or community corridor"
+        },
+        "zoneTier": {
+          "type": "string",
+          "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"],
+          "description": "Zone classification tier"
+        },
+        "lat": {
+          "type": "number",
+          "description": "Approximate zone latitude"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Approximate zone longitude"
+        },
+        "locationSource": {
+          "type": "string",
+          "enum": ["manual", "auto_allocated", "gps", "user_confirmed", "user_signup"],
+          "description": "Provenance of current location classification"
+        },
+        "locationConfirmedAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "ISO timestamp when user confirmed their address and zone"
         }
       },
       "required": ["id", "name", "school", "classLevel", "stream", "xp", "rank", "streakDays"]
@@ -388,7 +480,7 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Real-time communication message between student and verified tutor",
+      "description": "Real-time 1-on-1 communication message between student or parent and verified tutor",
       "type": "object",
       "properties": {
         "id": {
@@ -400,12 +492,17 @@
         "senderId": {
           "type": "string",
           "maxLength": 128,
-          "description": "Auth UID of the message author"
+          "description": "Auth UID or profile ID of the message author"
         },
         "sender": {
           "type": "string",
-          "enum": ["student", "tutor"],
+          "enum": ["student", "parent", "tutor"],
           "description": "Author role"
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Display name of message author"
         },
         "text": {
           "type": "string",
@@ -417,9 +514,73 @@
           "type": "string",
           "maxLength": 100,
           "description": "ISO timestamp or display time"
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Monotonic epoch milliseconds for message ordering"
         }
       },
       "required": ["id", "senderId", "sender", "text", "timestamp"]
+    },
+    "ChatThreadSummary": {
+      "title": "ChatThreadSummary",
+      "description": "Canonical 1-on-1 direct tutor chat thread metadata for student, parent, and tutor inbox synchronization",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Canonical sorted chat room ID chat_{a}_{b}"
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "UIDs and profile IDs participating in this thread"
+        },
+        "participantNames": {
+          "type": "object",
+          "description": "Map of participant ID to display name"
+        },
+        "participantRoles": {
+          "type": "object",
+          "description": "Map of participant ID to role"
+        },
+        "tutorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "tutorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "learnerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "learnerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "learnerRole": {
+          "type": "string",
+          "enum": ["student", "parent"]
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "lastSenderRole": {
+          "type": "string",
+          "enum": ["student", "parent", "tutor"]
+        },
+        "updatedAtMs": {
+          "type": "number"
+        }
+      },
+      "required": ["chatId", "participantIds", "participantNames", "participantRoles", "tutorId", "tutorName", "learnerId", "learnerName", "learnerRole", "lastMessageText", "lastMessageAt", "updatedAtMs"]
     },
     "Admin": {
       "title": "Admin",
@@ -740,8 +901,11 @@
         "title": { "type": "string", "maxLength": 100 },
         "description": { "type": "string", "maxLength": 300 },
         "audience": { "type": "string", "enum": ["student", "aspirant", "parent"] },
+        "tierScope": { "type": "string", "enum": ["jss", "ss", "all"] },
         "category": { "type": "string", "enum": ["academics", "competitions", "general", "parenting", "exams", "aspirant_jamb", "aspirant_waec_neco", "aspirant_admissions", "aspirant_general"] },
-        "iconName": { "type": "string", "maxLength": 50 }
+        "iconName": { "type": "string", "maxLength": 50 },
+        "messageCount": { "type": "number" },
+        "lastActivityAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "title", "audience", "category"]
     },
@@ -755,7 +919,16 @@
         "senderId": { "type": "string", "maxLength": 128 },
         "senderName": { "type": "string", "maxLength": 100 },
         "senderRole": { "type": "string", "enum": ["student", "parent", "tutor", "admin"] },
-        "text": { "type": "string", "maxLength": 1000 }
+        "senderClassLevel": { "type": "string", "maxLength": 40 },
+        "senderRank": { "type": "string", "maxLength": 40 },
+        "senderSchool": { "type": "string", "maxLength": 150 },
+        "text": { "type": "string", "maxLength": 1000 },
+        "reactions": { "type": "object" },
+        "isReported": { "type": "boolean" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToText": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "createdAtMs": { "type": "number" }
       },
       "required": ["id", "channelId", "senderId", "senderName", "senderRole", "text"]
     },
@@ -768,10 +941,12 @@
         "messageId": { "type": "string", "maxLength": 128 },
         "channelId": { "type": "string", "maxLength": 128 },
         "reportedUserId": { "type": "string", "maxLength": 128 },
+        "reportedUserName": { "type": "string", "maxLength": 100 },
         "reporterUserId": { "type": "string", "maxLength": 128 },
         "messageText": { "type": "string", "maxLength": 1000 },
         "reason": { "type": "string", "enum": ["spam", "bullying", "inappropriate", "contact_sharing", "other"] },
-        "status": { "type": "string", "enum": ["pending", "resolved", "dismissed"] }
+        "status": { "type": "string", "enum": ["pending", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "messageId", "channelId", "reportedUserId", "reporterUserId", "messageText", "reason", "status"]
     },
@@ -1528,6 +1703,16 @@
         "regularTutorName": { "type": "string", "maxLength": 100 },
         "zoneTier": { "type": "string", "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"] },
         "zoneId": { "type": "string", "maxLength": 100 },
+        "zoneName": { "type": "string", "maxLength": 150 },
+        "corridor": { "type": "string", "maxLength": 150 },
+        "houseNumber": { "type": "string", "maxLength": 40 },
+        "streetName": { "type": "string", "maxLength": 150 },
+        "landmark": { "type": "string", "maxLength": 150 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 80 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "locationConfirmedAt": { "type": "string", "maxLength": 60 },
         "notes": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "maxLength": 100 },
         "updatedAt": { "type": "string", "maxLength": 100 }
@@ -1625,6 +1810,9 @@
         "serviceFormat": { "type": "string", "maxLength": 50 },
         "zoneTier": { "type": "string", "enum": ["COMMUNITY_ZONE", "STANDARD_URBAN"] },
         "zoneId": { "type": "string", "maxLength": 100 },
+        "zoneName": { "type": "string", "maxLength": 150 },
+        "corridor": { "type": "string", "maxLength": 150 },
+        "durationMin": { "type": "number" },
         "maskedLandmark": { "type": "string", "maxLength": 200 },
         "genderPreference": { "type": "string", "enum": ["female_only", "any"] },
         "ninVerifiedOnly": { "type": "boolean" },
@@ -1644,11 +1832,25 @@
         "bookingId": { "type": "string", "maxLength": 128 },
         "homeCheckInPin": { "type": "string", "maxLength": 10 },
         "homeCheckInPinHash": { "type": "string", "maxLength": 128 },
-        "status": { "type": "string", "enum": ["BROADCASTING", "ACCEPTED", "EXPIRED", "CANCELLED"] },
+        "status": { "type": "string", "enum": ["searching", "matched", "expired", "cancelled", "BROADCASTING", "ACCEPTED", "EXPIRED", "CANCELLED"] },
         "expiresAt": { "type": "string", "maxLength": 100 },
         "createdAt": { "type": "string", "maxLength": 100 }
       },
-      "required": ["id", "parentId", "parentName", "parentPhone", "childId", "childName", "classLevel", "subject", "serviceFormat", "zoneTier", "zoneId", "maskedLandmark", "genderPreference", "ninVerifiedOnly", "isRebookRegular", "estimatedDistanceKm", "tuitionGrossNaira", "transportFeeNaira", "commissionRatePercent", "platformFeeNaira", "tutorNetNaira", "waveNumber", "candidateTutorIds", "homeCheckInPin", "status", "expiresAt", "createdAt"]
+      "required": ["id", "parentId", "parentName", "childId", "childName", "classLevel", "subject", "serviceFormat", "zoneTier", "zoneId", "maskedLandmark", "genderPreference", "ninVerifiedOnly", "isRebookRegular", "estimatedDistanceKm", "tuitionGrossNaira", "transportFeeNaira", "commissionRatePercent", "platformFeeNaira", "tutorNetNaira", "waveNumber", "candidateTutorIds", "homeCheckInPin", "status", "expiresAt", "createdAt"]
+    },
+    "TutorDispatchPrivateDetails": {
+      "title": "TutorDispatchPrivateDetails",
+      "description": "PII-isolated private home address and parent contact revealed only to owner parent, accepted tutor, or Super Admin",
+      "type": "object",
+      "properties": {
+        "parentId": { "type": "string", "maxLength": 128 },
+        "parentPhone": { "type": "string", "maxLength": 30 },
+        "houseNumber": { "type": "string", "maxLength": 40 },
+        "streetName": { "type": "string", "maxLength": 150 },
+        "exactAddress": { "type": "string", "maxLength": 250 },
+        "landmark": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["parentId", "parentPhone", "exactAddress", "landmark"]
     },
     "PublicTutorListing": {
       "title": "PublicTutorListing",
@@ -1761,6 +1963,12 @@
       },
       "description": "Vetted tutor bookings with escrow states"
     },
+    "/chats/{chatId}": {
+      "schema": {
+        "$ref": "#/entities/ChatThreadSummary"
+      },
+      "description": "Participant-isolated 1-on-1 direct tutoring thread summary for student, parent, and tutor inbox synchronization"
+    },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": {
         "$ref": "#/entities/ChatMessage"
@@ -1815,11 +2023,23 @@
       },
       "description": "Messages posted in community channels"
     },
+    "/forum_messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ForumMessage"
+      },
+      "description": "Live community forum messages synchronized across student (JSS/SS/Aspirant) and parent rooms"
+    },
     "/forumReports/{reportId}": {
       "schema": {
         "$ref": "#/entities/ForumReport"
       },
       "description": "Safety violation reports submitted for administrative review"
+    },
+    "/forum_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/ForumReport"
+      },
+      "description": "Live community moderation safety reports"
     },
     "/pastQuestions/{questionId}": {
       "schema": {
@@ -1987,7 +2207,13 @@
       "schema": {
         "$ref": "#/entities/TutorDispatchRequest"
       },
-      "description": "Smart Uber-style instant tutor dispatch broadcasts for Benin City micro-zones"
+      "description": "Smart Uber-style instant tutor dispatch broadcasts across Benin micro-zones and Nigerian urban/community tiers"
+    },
+    "/tutor_dispatch_requests/{requestId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/TutorDispatchPrivateDetails"
+      },
+      "description": "PII-isolated home address details visible only to request parent, accepted tutor, or Super Admin"
     },
     "/public_tutors/{tutorId}": {
       "schema": {

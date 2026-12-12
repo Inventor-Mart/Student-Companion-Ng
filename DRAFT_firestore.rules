@@ -12,6 +12,10 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidChatId(id) {
+      return id is string && id.size() > 5 && id.size() <= 260 && id.matches('^chat_[a-zA-Z0-9_.-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -41,8 +45,10 @@ service cloud.firestore {
 
     function isChatParticipant(chatId) {
       return isVerified() && (
-        chatId.matches('^chat_' + request.auth.uid + '_[a-zA-Z0-9_-]+$') ||
-        chatId.matches('^chat_[a-zA-Z0-9_-]+_' + request.auth.uid + '$')
+        chatId.matches('^chat_' + request.auth.uid + '_[a-zA-Z0-9_.-]+$') ||
+        chatId.matches('^chat_[a-zA-Z0-9_.-]+_' + request.auth.uid + '$') ||
+        (exists(/databases/$(database)/documents/chats/$(chatId)) &&
+         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds)
       );
     }
 
@@ -67,7 +73,11 @@ service cloud.firestore {
                'subscribedUntil', 'termExpiresAt', 'referredByCode', 'referredPartnerId',
                'referredPartnerName', 'lastSubscribedAt', 'lastPaymentReference',
                'aspirantRewardStatus', 'aspirantFirstPaidAt', 'referralAttributedAt',
-               'studentLinkCode', 'dailyExploration', 'addOns'
+               'studentLinkCode', 'dailyExploration', 'addOns',
+               'trialStartedAt', 'trialExpiresAt', 'isGuestTrial', 'lockedClassLevel',
+               'phone', 'houseNumber', 'streetName', 'address', 'landmark',
+               'city', 'state', 'zoneId', 'zoneName', 'corridor', 'zoneTier',
+               'lat', 'lng', 'locationSource', 'locationConfirmedAt'
              ]) &&
              data.id is string && isValidId(data.id) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
@@ -100,7 +110,26 @@ service cloud.firestore {
              (!('referralAttributedAt' in data) || data.referralAttributedAt == null || (data.referralAttributedAt is string && data.referralAttributedAt.size() <= 50)) &&
              (!('studentLinkCode' in data) || data.studentLinkCode == null || (data.studentLinkCode is string && data.studentLinkCode.size() <= 40)) &&
              (!('dailyExploration' in data) || data.dailyExploration is map) &&
-             (!('addOns' in data) || data.addOns is map);
+             (!('addOns' in data) || data.addOns is map) &&
+             (!('trialStartedAt' in data) || data.trialStartedAt == null || (data.trialStartedAt is string && data.trialStartedAt.size() <= 60)) &&
+             (!('trialExpiresAt' in data) || data.trialExpiresAt == null || (data.trialExpiresAt is string && data.trialExpiresAt.size() <= 60)) &&
+             (!('isGuestTrial' in data) || data.isGuestTrial is bool) &&
+             (!('lockedClassLevel' in data) || data.lockedClassLevel == null || data.lockedClassLevel in ['JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3', 'University Aspirant']) &&
+             (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('houseNumber' in data) || data.houseNumber == null || (data.houseNumber is string && data.houseNumber.size() <= 40)) &&
+             (!('streetName' in data) || data.streetName == null || (data.streetName is string && data.streetName.size() <= 150)) &&
+             (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 250)) &&
+             (!('landmark' in data) || data.landmark == null || (data.landmark is string && data.landmark.size() <= 150)) &&
+             (!('city' in data) || data.city == null || (data.city is string && data.city.size() <= 100)) &&
+             (!('state' in data) || data.state == null || (data.state is string && data.state.size() <= 80)) &&
+             (!('zoneId' in data) || data.zoneId == null || (data.zoneId is string && data.zoneId.size() <= 100)) &&
+             (!('zoneName' in data) || data.zoneName == null || (data.zoneName is string && data.zoneName.size() <= 150)) &&
+             (!('corridor' in data) || data.corridor == null || (data.corridor is string && data.corridor.size() <= 150)) &&
+             (!('zoneTier' in data) || data.zoneTier == null || data.zoneTier in ['COMMUNITY_ZONE', 'STANDARD_URBAN']) &&
+             (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90)) &&
+             (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180)) &&
+             (!('locationSource' in data) || data.locationSource == null || data.locationSource in ['manual', 'auto_allocated', 'gps', 'user_confirmed', 'user_signup']) &&
+             (!('locationConfirmedAt' in data) || data.locationConfirmedAt == null || (data.locationConfirmedAt is string && data.locationConfirmedAt.size() <= 60));
     }
 
     function isValidUserAccount(data) {
@@ -255,7 +284,12 @@ service cloud.firestore {
 
     function isValidKGPrimaryChild(data) {
       return data.keys().hasAll(['id', 'parentId', 'name', 'classLevel', 'focusSubjects', 'createdAt']) &&
-             data.keys().hasOnly(['id', 'parentId', 'name', 'classLevel', 'age', 'school', 'focusSubjects', 'regularTutorId', 'regularTutorName', 'zoneTier', 'zoneId', 'notes', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'parentId', 'name', 'classLevel', 'age', 'school', 'focusSubjects',
+               'regularTutorId', 'regularTutorName', 'zoneTier', 'zoneId', 'zoneName', 'corridor',
+               'houseNumber', 'streetName', 'landmark', 'city', 'state', 'lat', 'lng', 'locationConfirmedAt',
+               'notes', 'createdAt', 'updatedAt'
+             ]) &&
              data.id is string && isValidId(data.id) &&
              data.parentId is string && isValidId(data.parentId) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
@@ -267,6 +301,16 @@ service cloud.firestore {
              (!('regularTutorName' in data) || (data.regularTutorName is string && data.regularTutorName.size() <= 100)) &&
              (!('zoneTier' in data) || data.zoneTier in ['COMMUNITY_ZONE', 'STANDARD_URBAN']) &&
              (!('zoneId' in data) || (data.zoneId is string && data.zoneId.size() <= 100)) &&
+             (!('zoneName' in data) || data.zoneName == null || (data.zoneName is string && data.zoneName.size() <= 150)) &&
+             (!('corridor' in data) || data.corridor == null || (data.corridor is string && data.corridor.size() <= 150)) &&
+             (!('houseNumber' in data) || data.houseNumber == null || (data.houseNumber is string && data.houseNumber.size() <= 40)) &&
+             (!('streetName' in data) || data.streetName == null || (data.streetName is string && data.streetName.size() <= 150)) &&
+             (!('landmark' in data) || data.landmark == null || (data.landmark is string && data.landmark.size() <= 150)) &&
+             (!('city' in data) || data.city == null || (data.city is string && data.city.size() <= 100)) &&
+             (!('state' in data) || data.state == null || (data.state is string && data.state.size() <= 80)) &&
+             (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90)) &&
+             (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180)) &&
+             (!('locationConfirmedAt' in data) || data.locationConfirmedAt == null || (data.locationConfirmedAt is string && data.locationConfirmedAt.size() <= 60)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
              data.createdAt is string && data.createdAt.size() <= 100 &&
              (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100));
@@ -339,24 +383,35 @@ service cloud.firestore {
     }
 
     function isValidTutorDispatchRequest(data) {
-      return data.keys().hasAll(['id', 'parentId', 'parentName', 'parentPhone', 'childId', 'childName', 'classLevel', 'subject', 'serviceFormat', 'zoneTier', 'zoneId', 'maskedLandmark', 'genderPreference', 'ninVerifiedOnly', 'isRebookRegular', 'estimatedDistanceKm', 'tuitionGrossNaira', 'transportFeeNaira', 'commissionRatePercent', 'platformFeeNaira', 'tutorNetNaira', 'waveNumber', 'candidateTutorIds', 'homeCheckInPin', 'status', 'expiresAt', 'createdAt']) &&
-             data.keys().hasOnly(['id', 'parentId', 'parentName', 'parentPhone', 'childId', 'childName', 'classLevel', 'subject', 'serviceFormat', 'zoneTier', 'zoneId', 'maskedLandmark', 'genderPreference', 'ninVerifiedOnly', 'isRebookRegular', 'targetTutorId', 'estimatedDistanceKm', 'tuitionGrossNaira', 'transportFeeNaira', 'commissionRatePercent', 'platformFeeNaira', 'tutorNetNaira', 'waveNumber', 'candidateTutorIds', 'matchedTutorId', 'matchedTutorName', 'matchedTutorAvatarUrl', 'bookingId', 'homeCheckInPin', 'homeCheckInPinHash', 'status', 'expiresAt', 'createdAt']) &&
+      return data.keys().hasAll(['id', 'parentId', 'parentName', 'childId', 'childName', 'classLevel', 'subject', 'serviceFormat', 'zoneTier', 'zoneId', 'maskedLandmark', 'genderPreference', 'ninVerifiedOnly', 'isRebookRegular', 'estimatedDistanceKm', 'tuitionGrossNaira', 'transportFeeNaira', 'commissionRatePercent', 'platformFeeNaira', 'tutorNetNaira', 'waveNumber', 'candidateTutorIds', 'homeCheckInPin', 'status', 'expiresAt', 'createdAt']) &&
+             data.keys().hasOnly([
+               'id', 'parentId', 'parentName', 'parentPhone', 'childId', 'childName', 'classLevel',
+               'subject', 'serviceFormat', 'durationMin', 'zoneTier', 'zoneId', 'zoneName', 'corridor',
+               'maskedLandmark', 'genderPreference', 'ninVerifiedOnly', 'isRebookRegular', 'targetTutorId',
+               'estimatedDistanceKm', 'tuitionGrossNaira', 'transportFeeNaira', 'commissionRatePercent',
+               'platformFeeNaira', 'tutorNetNaira', 'waveNumber', 'candidateTutorIds', 'matchedTutorId',
+               'matchedTutorName', 'matchedTutorAvatarUrl', 'bookingId', 'homeCheckInPin',
+               'homeCheckInPinHash', 'status', 'expiresAt', 'createdAt'
+             ]) &&
              data.id is string && isValidId(data.id) &&
              data.parentId is string && isValidId(data.parentId) &&
              data.parentName is string && data.parentName.size() <= 100 &&
-             data.parentPhone is string && data.parentPhone.size() <= 30 &&
+             (!('parentPhone' in data) || (data.parentPhone is string && data.parentPhone.size() <= 30)) &&
              data.childId is string && isValidId(data.childId) &&
              data.childName is string && data.childName.size() <= 100 &&
              data.classLevel is string && data.classLevel.size() <= 50 &&
              data.subject is string && data.subject.size() <= 100 &&
              data.serviceFormat is string && data.serviceFormat.size() <= 50 &&
+             (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 15 && data.durationMin <= 360)) &&
              data.zoneTier in ['COMMUNITY_ZONE', 'STANDARD_URBAN'] &&
              data.zoneId is string && data.zoneId.size() <= 100 &&
-             data.maskedLandmark is string && data.maskedLandmark.size() <= 150 &&
+             (!('zoneName' in data) || (data.zoneName is string && data.zoneName.size() <= 150)) &&
+             (!('corridor' in data) || (data.corridor is string && data.corridor.size() <= 150)) &&
+             data.maskedLandmark is string && data.maskedLandmark.size() <= 200 &&
              data.genderPreference in ['female_only', 'any'] &&
              data.ninVerifiedOnly is bool &&
              data.isRebookRegular is bool &&
-             (!('targetTutorId' in data) || (data.targetTutorId is string && data.targetTutorId.size() <= 128)) &&
+             (!('targetTutorId' in data) || data.targetTutorId == null || (data.targetTutorId is string && data.targetTutorId.size() <= 128)) &&
              data.estimatedDistanceKm is number && data.estimatedDistanceKm >= 0 &&
              data.tuitionGrossNaira is number && data.tuitionGrossNaira >= 0 &&
              data.transportFeeNaira is number && data.transportFeeNaira >= 0 &&
@@ -365,25 +420,56 @@ service cloud.firestore {
              data.tutorNetNaira is number && data.tutorNetNaira >= 0 &&
              data.waveNumber is number && data.waveNumber >= 1 &&
              data.candidateTutorIds is list && data.candidateTutorIds.size() <= 20 &&
-             (!('matchedTutorId' in data) || (data.matchedTutorId is string && data.matchedTutorId.size() <= 128)) &&
-             (!('matchedTutorName' in data) || (data.matchedTutorName is string && data.matchedTutorName.size() <= 100)) &&
-             (!('matchedTutorAvatarUrl' in data) || (data.matchedTutorAvatarUrl is string && data.matchedTutorAvatarUrl.size() <= 500)) &&
-             (!('bookingId' in data) || (data.bookingId is string && data.bookingId.size() <= 128)) &&
+             (!('matchedTutorId' in data) || data.matchedTutorId == null || (data.matchedTutorId is string && data.matchedTutorId.size() <= 128)) &&
+             (!('matchedTutorName' in data) || data.matchedTutorName == null || (data.matchedTutorName is string && data.matchedTutorName.size() <= 100)) &&
+             (!('matchedTutorAvatarUrl' in data) || data.matchedTutorAvatarUrl == null || (data.matchedTutorAvatarUrl is string && data.matchedTutorAvatarUrl.size() <= 500)) &&
+             (!('bookingId' in data) || data.bookingId == null || (data.bookingId is string && data.bookingId.size() <= 128)) &&
              data.homeCheckInPin is string && data.homeCheckInPin.size() <= 10 &&
              (!('homeCheckInPinHash' in data) || (data.homeCheckInPinHash is string && data.homeCheckInPinHash.size() <= 100)) &&
-             data.status in ['searching', 'matched', 'expired', 'cancelled'] &&
+             data.status in ['searching', 'matched', 'expired', 'cancelled', 'BROADCASTING', 'ACCEPTED', 'EXPIRED', 'CANCELLED'] &&
              data.expiresAt is string && data.expiresAt.size() <= 100 &&
              data.createdAt is string && data.createdAt.size() <= 100;
     }
 
+    function isValidTutorDispatchPrivateDetails(data) {
+      return data.keys().hasAll(['parentId', 'parentPhone', 'exactAddress', 'landmark']) &&
+             data.keys().hasOnly(['parentId', 'parentPhone', 'houseNumber', 'streetName', 'exactAddress', 'landmark']) &&
+             data.parentId is string && isValidId(data.parentId) &&
+             data.parentPhone is string && data.parentPhone.size() <= 30 &&
+             (!('houseNumber' in data) || (data.houseNumber is string && data.houseNumber.size() <= 40)) &&
+             (!('streetName' in data) || (data.streetName is string && data.streetName.size() <= 150)) &&
+             data.exactAddress is string && data.exactAddress.size() <= 250 &&
+             data.landmark is string && data.landmark.size() <= 150;
+    }
+
     function isValidChatMessage(data) {
       return data.keys().hasAll(['id', 'senderId', 'sender', 'text', 'timestamp']) &&
-             data.keys().hasOnly(['id', 'senderId', 'sender', 'text', 'timestamp']) &&
+             data.keys().hasOnly(['id', 'senderId', 'sender', 'senderName', 'text', 'timestamp', 'createdAtMs']) &&
              data.id is string && isValidId(data.id) &&
              data.senderId is string && isValidId(data.senderId) &&
-             data.sender in ['student', 'tutor'] &&
+             data.sender in ['student', 'parent', 'tutor'] &&
+             (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 100)) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
-             data.timestamp is string && data.timestamp.size() <= 100;
+             data.timestamp is string && data.timestamp.size() <= 100 &&
+             (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0));
+    }
+
+    function isValidChatThreadSummary(data) {
+      return data.keys().hasAll(['chatId', 'participantIds', 'participantNames', 'participantRoles', 'tutorId', 'tutorName', 'learnerId', 'learnerName', 'learnerRole', 'lastMessageText', 'lastMessageAt', 'updatedAtMs']) &&
+             data.keys().hasOnly(['chatId', 'participantIds', 'participantNames', 'participantRoles', 'tutorId', 'tutorName', 'learnerId', 'learnerName', 'learnerRole', 'lastMessageText', 'lastMessageAt', 'lastSenderRole', 'updatedAtMs']) &&
+             isValidChatId(data.chatId) &&
+             data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 6 &&
+             data.participantNames is map &&
+             data.participantRoles is map &&
+             data.tutorId is string && data.tutorId.size() <= 128 &&
+             data.tutorName is string && data.tutorName.size() <= 120 &&
+             data.learnerId is string && data.learnerId.size() <= 128 &&
+             data.learnerName is string && data.learnerName.size() <= 120 &&
+             data.learnerRole in ['student', 'parent'] &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 200 &&
+             data.lastMessageAt is string && data.lastMessageAt.size() <= 100 &&
+             (!('lastSenderRole' in data) || data.lastSenderRole in ['student', 'parent', 'tutor']) &&
+             data.updatedAtMs is number && data.updatedAtMs >= 0;
     }
 
     function isValidAdmin(data) {
@@ -476,11 +562,12 @@ service cloud.firestore {
 
     function isValidForumChannel(data) {
       return data.keys().hasAll(['id', 'title', 'audience', 'category']) &&
-             data.keys().hasOnly(['id', 'title', 'description', 'audience', 'category', 'iconName', 'messageCount', 'lastActivityAt']) &&
+             data.keys().hasOnly(['id', 'title', 'description', 'audience', 'tierScope', 'category', 'iconName', 'messageCount', 'lastActivityAt']) &&
              data.id is string && isValidId(data.id) &&
              data.title is string && data.title.size() <= 100 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
              data.audience in ['student', 'aspirant', 'parent'] &&
+             (!('tierScope' in data) || data.tierScope in ['jss', 'ss', 'all']) &&
              data.category in ['academics', 'competitions', 'general', 'parenting', 'exams', 'aspirant_jamb', 'aspirant_waec_neco', 'aspirant_admissions', 'aspirant_general'] &&
              (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 50)) &&
              (!('messageCount' in data) || (data.messageCount is number && data.messageCount >= 0)) &&
@@ -489,7 +576,7 @@ service cloud.firestore {
 
     function isValidForumMessage(data) {
       return data.keys().hasAll(['id', 'channelId', 'senderId', 'senderName', 'senderRole', 'text']) &&
-             data.keys().hasOnly(['id', 'channelId', 'senderId', 'senderName', 'senderRole', 'senderClassLevel', 'senderRank', 'senderSchool', 'text', 'reactions', 'isReported', 'replyToId', 'replyToText', 'createdAt']) &&
+             data.keys().hasOnly(['id', 'channelId', 'senderId', 'senderName', 'senderRole', 'senderClassLevel', 'senderRank', 'senderSchool', 'text', 'reactions', 'isReported', 'replyToId', 'replyToText', 'createdAt', 'createdAtMs']) &&
              data.id is string && isValidId(data.id) &&
              data.channelId is string && isValidId(data.channelId) &&
              data.senderId is string && isValidId(data.senderId) &&
@@ -503,7 +590,8 @@ service cloud.firestore {
              (!('isReported' in data) || data.isReported is bool) &&
              (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
              (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
-             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 50));
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 50)) &&
+             (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0));
     }
 
     function isValidForumReport(data) {
@@ -1026,6 +1114,19 @@ service cloud.firestore {
              data.updatedAt is string && data.updatedAt.size() <= 60;
     }
 
+    function isValidSchoolCurriculumSettings(data) {
+      return data.keys().hasAll(['schoolCode', 'adminId', 'curriculumTrack', 'enabledOptionalSubjects', 'hiddenSubjects', 'updatedAt']) &&
+             data.keys().hasOnly(['schoolCode', 'adminId', 'curriculumTrack', 'enabledOptionalSubjects', 'hiddenSubjects', 'updatedAt']) &&
+             data.schoolCode is string && data.schoolCode.size() >= 4 && data.schoolCode.size() <= 40 && data.schoolCode.matches('^[A-Z0-9_\\-]+$') &&
+             data.adminId is string && isValidId(data.adminId) &&
+             data.curriculumTrack in ['both', 'nerdc_2025', 'legacy'] &&
+             data.enabledOptionalSubjects is list && data.enabledOptionalSubjects.size() <= 20 &&
+             (data.enabledOptionalSubjects.size() == 0 || data.enabledOptionalSubjects[0] is string) &&
+             data.hiddenSubjects is list && data.hiddenSubjects.size() <= 30 &&
+             (data.hiddenSubjects.size() == 0 || data.hiddenSubjects[0] is string) &&
+             data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Students Collection (Paid subscriptions, addOns, XP & rank locked to Admin/Server)
@@ -1053,7 +1154,10 @@ service cloud.firestore {
             'name', 'school', 'stream', 'lastStudyDate',
             'uniformVerified', 'uniformPhotoUrl', 'downloadedSubjectIds',
             'completedQuizIds', 'completedReadNoteIds', 'verifiedReadingLogs',
-            'dailyExploration', 'studentLinkCode', 'schoolCode', 'referredByCode'
+            'dailyExploration', 'studentLinkCode', 'schoolCode', 'referredByCode',
+            'phone', 'houseNumber', 'streetName', 'address', 'landmark',
+            'city', 'state', 'zoneId', 'zoneName', 'corridor', 'zoneTier',
+            'lat', 'lng', 'locationSource', 'locationConfirmedAt'
           ])
         )
       );
@@ -1165,11 +1269,19 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 5. Tutoring Chats Collection (Participant-isolated via chatId participant check)
+    // 5. Tutoring Chats Collection (Participant-isolated via participantIds + chatId check)
+    match /chats/{chatId} {
+      allow get: if isValidChatId(chatId) && (isAdmin() || (isVerified() && (request.auth.uid in existing().participantIds || isChatParticipant(chatId))));
+      allow list: if isAdmin() || (isVerified() && request.auth.uid in resource.data.participantIds);
+      allow create: if isValidChatId(chatId) && isValidChatThreadSummary(incoming()) && incoming().chatId == chatId && (isAdmin() || (isVerified() && request.auth.uid in incoming().participantIds));
+      allow update: if isValidChatId(chatId) && isValidChatThreadSummary(incoming()) && incoming().chatId == existing().chatId && incoming().tutorId == existing().tutorId && incoming().learnerId == existing().learnerId && (isAdmin() || (isVerified() && (request.auth.uid in existing().participantIds || isChatParticipant(chatId)) && request.auth.uid in incoming().participantIds));
+      allow delete: if isAdmin();
+    }
+
     match /chats/{chatId}/messages/{messageId} {
-      allow get: if isValidId(chatId) && isValidId(messageId) && (isAdmin() || isChatParticipant(chatId));
-      allow list: if isValidId(chatId) && (isAdmin() || isChatParticipant(chatId));
-      allow create: if isValidId(chatId) && isValidId(messageId) && (isAdmin() || isChatParticipant(chatId)) && incoming().id == messageId && incoming().senderId == request.auth.uid && isValidChatMessage(incoming());
+      allow get: if isValidChatId(chatId) && isValidId(messageId) && (isAdmin() || isChatParticipant(chatId));
+      allow list: if isValidChatId(chatId) && (isAdmin() || isChatParticipant(chatId));
+      allow create: if isValidChatId(chatId) && isValidId(messageId) && (isAdmin() || isChatParticipant(chatId)) && incoming().id == messageId && incoming().senderId == request.auth.uid && isValidChatMessage(incoming());
       allow update, delete: if isAdmin();
     }
 
@@ -1282,7 +1394,28 @@ service cloud.firestore {
           incoming().channelId == existing().channelId &&
           (
             (isOwner(existing().senderId) && incoming().diff(existing()).affectedKeys().hasOnly(['text'])) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['isReported']) && incoming().isReported == true)
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /forum_messages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(messageId) && incoming().id == messageId && incoming().senderId == request.auth.uid && isValidForumMessage(incoming());
+      allow update: if isVerified() && isValidId(messageId) && isValidForumMessage(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().id == existing().id &&
+          incoming().senderId == existing().senderId &&
+          incoming().channelId == existing().channelId &&
+          (
+            (isOwner(existing().senderId) && incoming().diff(existing()).affectedKeys().hasOnly(['text'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['isReported']) && incoming().isReported == true)
           )
         )
       );
@@ -1290,6 +1423,12 @@ service cloud.firestore {
     }
 
     match /forumReports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create: if isVerified() && isValidId(reportId) && incoming().id == reportId && incoming().reporterUserId == request.auth.uid && incoming().status == 'pending' && isValidForumReport(incoming());
+      allow update, delete: if isAdmin();
+    }
+
+    match /forum_reports/{reportId} {
       allow get, list: if isAdmin();
       allow create: if isVerified() && isValidId(reportId) && incoming().id == reportId && incoming().reporterUserId == request.auth.uid && incoming().status == 'pending' && isValidForumReport(incoming());
       allow update, delete: if isAdmin();
@@ -1543,7 +1682,10 @@ service cloud.firestore {
 
       match /private/{docId} {
         allow get: if isValidId(docId) && (isAdmin() || (isVerified() && (get(/databases/$(database)/documents/tutor_dispatch_requests/$(requestId)).data.parentId == request.auth.uid || get(/databases/$(database)/documents/tutor_dispatch_requests/$(requestId)).data.matchedTutorId == request.auth.uid)));
-        allow list, create, update, delete: if isAdmin();
+        allow list: if isAdmin();
+        allow create: if isValidId(docId) && isValidTutorDispatchPrivateDetails(incoming()) && (isAdmin() || (isVerified() && incoming().parentId == request.auth.uid));
+        allow update: if isValidId(docId) && isValidTutorDispatchPrivateDetails(incoming()) && isAdmin();
+        allow delete: if isAdmin();
       }
     }
 
@@ -1554,6 +1696,37 @@ service cloud.firestore {
       allow create: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == tutorId && isValidPublicTutorListing(incoming());
       allow update: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == existing().id && isValidPublicTutorListing(incoming());
       allow delete: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId));
+    }
+
+    // 21. Per-School 2025 NERDC Curriculum & Trade Subject Settings
+    match /school_curriculum_settings/{schoolCode} {
+      allow get: if isValidId(schoolCode) && isSignedIn();
+      allow list: if isAdmin() || (isVerified() && resource.data.adminId == request.auth.uid);
+      allow create: if isValidId(schoolCode) &&
+        incoming().schoolCode == schoolCode &&
+        isValidSchoolCurriculumSettings(incoming()) && (
+          isAdmin() ||
+          (
+            isVerified() &&
+            incoming().adminId == request.auth.uid &&
+            exists(/databases/$(database)/documents/schoolRegistry/$(schoolCode)) &&
+            get(/databases/$(database)/documents/schoolRegistry/$(schoolCode)).data.adminId == request.auth.uid
+          )
+        );
+      allow update: if isValidId(schoolCode) &&
+        isValidSchoolCurriculumSettings(incoming()) &&
+        incoming().schoolCode == existing().schoolCode &&
+        incoming().adminId == existing().adminId && (
+          isAdmin() ||
+          (
+            isVerified() &&
+            existing().adminId == request.auth.uid &&
+            exists(/databases/$(database)/documents/schoolRegistry/$(schoolCode)) &&
+            get(/databases/$(database)/documents/schoolRegistry/$(schoolCode)).data.adminId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['curriculumTrack', 'enabledOptionalSubjects', 'hiddenSubjects', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin();
     }
   }
 }

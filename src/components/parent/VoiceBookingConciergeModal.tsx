@@ -32,7 +32,7 @@ export const VoiceBookingConciergeModal: React.FC<VoiceBookingConciergeModalProp
   isOpen,
   onClose,
   onBookingConfirmed,
-  defaultZoneId = 'comm_egbaen_market'
+  defaultZoneId = 'egbaen_market_core'
 }) => {
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);

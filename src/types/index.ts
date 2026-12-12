@@ -150,6 +150,20 @@ export interface StudentProfile {
   isGuestTrial?: boolean;
   lockedClassLevel?: NigerianClassLevel;
   phone?: string;
+  houseNumber?: string;
+  streetName?: string;
+  address?: string;
+  landmark?: string;
+  city?: string;
+  state?: string;
+  zoneId?: string;
+  zoneName?: string;
+  corridor?: string;
+  zoneTier?: ZoneTier;
+  lat?: number;
+  lng?: number;
+  locationSource?: 'manual' | 'auto_allocated' | 'gps' | 'user_confirmed' | 'user_signup';
+  locationConfirmedAt?: string;
 }
 
 export type StudentBand = 'primary_nursery' | 'secondary' | 'aspirant';
@@ -282,6 +296,11 @@ export interface KGPrimaryChild {
   regularTutorName?: string;
   zoneTier?: ZoneTier;
   zoneId?: string;
+  zoneName?: string;
+  corridor?: string;
+  city?: string;
+  state?: string;
+  landmark?: string;
   notes?: string;
   createdAt: string;
   updatedAt?: string;
@@ -483,6 +502,8 @@ export interface TutorBooking {
   onlineAttendancePercent?: number;
   autoReleaseAt?: string;
   homeCheckInPin?: string;
+  parentId?: string;
+  durationMin?: number;
   disputeStatus?: 'none' | 'reported' | 'investigating' | 'resolved';
   cancellationPolicyOutcome?: string;
 }
@@ -525,17 +546,49 @@ export interface StudentLeaderboardEntry {
 
 export interface ChatMessage {
   id: string;
-  sender: 'student' | 'tutor';
+  sender: 'student' | 'parent' | 'tutor';
+  senderId?: string;
+  senderName?: string;
   text: string;
   timestamp: string;
+  createdAtMs?: number;
+}
+
+export interface ChatThreadSummary {
+  chatId: string;
+  participantIds: string[];
+  participantNames: Record<string, string>;
+  participantRoles: Record<string, 'student' | 'parent' | 'tutor'>;
+  tutorId: string;
+  tutorName: string;
+  learnerId: string;
+  learnerName: string;
+  learnerRole: 'student' | 'parent';
+  lastMessageText: string;
+  lastMessageAt: string;
+  lastSenderRole?: 'student' | 'parent' | 'tutor';
+  updatedAtMs: number;
 }
 
 export interface VerifiedAddress {
+  houseNumber?: string;
+  streetName?: string;
   street: string;
   lga: string;
+  city?: string;
   state: string;
   landmark: string;
   phone: string;
+  parentPhone?: string;
+  zoneId?: string;
+  zoneName?: string;
+  corridor?: string;
+  zoneTier?: ZoneTier;
+  lat?: number;
+  lng?: number;
+  locationSource?: 'manual' | 'auto_allocated' | 'gps' | 'user_confirmed' | 'user_signup';
+  locationConfirmedAt?: string;
+  verifiedAt?: string;
 }
 
 export interface TutorVerificationDetails {
@@ -592,13 +645,21 @@ export interface RegisteredTutorData {
   tagline?: string;
   city?: string;
   state?: string;
+  houseNumber?: string;
+  streetName?: string;
   address?: string;
   landmark?: string;
   zoneId?: string;
   zoneName?: string;
   corridor?: string;
+  zoneTier?: ZoneTier;
   lat?: number;
   lng?: number;
+  locationSource?: 'manual' | 'auto_allocated' | 'gps' | 'user_confirmed' | 'user_signup';
+  locationConfirmedAt?: string;
+  availableForDispatch?: boolean;
+  supportsStudyPods?: boolean;
+  supportsKGPrimary?: boolean;
   nin?: string;
   idDocumentUrl?: string;
   cvResumeUrl?: string;
@@ -651,8 +712,17 @@ export interface RegisteredParentData {
   activeWardId?: string;
   address?: VerifiedAddress;
   wardName?: string; // Backward compatibility
+  houseNumber?: string;
+  streetName?: string;
+  landmark?: string;
   zoneTier?: ZoneTier;
   zoneId?: string;
+  zoneName?: string;
+  corridor?: string;
+  lat?: number;
+  lng?: number;
+  locationSource?: 'manual' | 'auto_allocated' | 'gps' | 'user_confirmed' | 'user_signup';
+  locationConfirmedAt?: string;
   homeCheckInPin?: string;
   kgPrimaryChildren?: KGPrimaryChild[];
 }
@@ -854,6 +924,7 @@ export interface ForumChannel {
   description: string;
   audience: ForumAudience;
   category: ForumCategory;
+  tierScope?: 'jss' | 'ss' | 'all';
   iconName: string;
   messageCount: number;
   lastActivityAt: string;
@@ -881,6 +952,7 @@ export interface ForumMessage {
   replyToId?: string;
   replyToText?: string;
   createdAt: string;
+  createdAtMs?: number;
 }
 
 export interface ForumReport {

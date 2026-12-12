@@ -71,7 +71,11 @@ import {
   BENIN_ZONES_CONFIG,
   type BeninZone
 } from '../../utils/zonePricing';
-import { matchBeninZoneByLandmark } from '../../utils/beninZoneMatcher';
+import {
+  classifyNigerianZoneAndTier,
+  composeStructuredAddress,
+  matchBeninZoneByLandmark
+} from '../../utils/beninZoneMatcher';
 
 interface SignUpPageProps {
   onBackToSignIn: () => void;
@@ -162,7 +166,11 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
     message: string;
   } | null>(null);
   const [isCheckingReferral, setIsCheckingReferral] = useState<boolean>(false);
-  const [state, setState] = useState('Lagos');
+  const [state, setState] = useState('Edo');
+  const [studentCity, setStudentCity] = useState('Benin City');
+  const [studentHouseNumber, setStudentHouseNumber] = useState('');
+  const [studentStreetName, setStudentStreetName] = useState('');
+  const [studentLandmark, setStudentLandmark] = useState('');
 
   const handleVerifyStudentSchoolCode = async () => {
     const clean = studentSchoolCode.trim().toUpperCase();
@@ -258,8 +266,11 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [parentRelationship, setParentRelationship] = useState<ParentRelationship>('Mother');
-  const [parentState, setParentState] = useState('Lagos');
-  const [parentCity, setParentCity] = useState('');
+  const [parentState, setParentState] = useState('Edo');
+  const [parentCity, setParentCity] = useState('Benin City');
+  const [parentHouseNumber, setParentHouseNumber] = useState('');
+  const [parentStreetName, setParentStreetName] = useState('');
+  const [parentLandmark, setParentLandmark] = useState('');
 
   // Stage 2: Ward Linking & Academic Goals
   const [studentLinkCodeInput, setStudentLinkCodeInput] = useState('');
@@ -373,6 +384,8 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
   const [tutorGender, setTutorGender] = useState<'Male' | 'Female' | 'Prefer not to say'>('Male');
   const [tutorCity, setTutorCity] = useState('Benin City');
   const [tutorState, setTutorState] = useState('Edo');
+  const [tutorHouseNumber, setTutorHouseNumber] = useState('');
+  const [tutorStreetName, setTutorStreetName] = useState('');
   const [tutorAddress, setTutorAddress] = useState('');
   const [tutorLandmark, setTutorLandmark] = useState('');
   const [tutorZoneId, setTutorZoneId] = useState('egbaen_market_core');
@@ -380,18 +393,23 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
   const [autoMatchedZoneInfo, setAutoMatchedZoneInfo] = useState<{ zoneId: string; zoneName: string; corridor: string } | null>(null);
 
   useEffect(() => {
+    const composed = composeStructuredAddress(tutorHouseNumber, tutorStreetName, tutorAddress);
+    setTutorAddress(composed);
     if (tutorZoneManualOverride) return;
-    if (!tutorAddress.trim() && !tutorLandmark.trim()) return;
+    if (!composed.trim() && !tutorLandmark.trim()) return;
     const match = matchBeninZoneByLandmark({
-      address: tutorAddress,
+      houseNumber: tutorHouseNumber,
+      streetName: tutorStreetName,
+      address: composed,
       landmark: tutorLandmark,
-      city: tutorCity
+      city: tutorCity,
+      state: tutorState
     });
     if (match) {
       setTutorZoneId(match.zoneId);
       setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
     }
-  }, [tutorAddress, tutorLandmark, tutorCity, tutorZoneManualOverride]);
+  }, [tutorHouseNumber, tutorStreetName, tutorLandmark, tutorCity, tutorState, tutorZoneManualOverride]);
 
   // Stage 2: Qualifications & Preferences
   const [highestEducation, setHighestEducation] = useState<NigerianHighestEducation>('B.Sc.');
@@ -610,6 +628,16 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
     const legalConsent = createLegalConsentRecord(selectedRole);
 
     if (selectedRole === 'student') {
+      const composedStudentAddr = composeStructuredAddress(studentHouseNumber, studentStreetName);
+      const studentLoc = classifyNigerianZoneAndTier({
+        houseNumber: studentHouseNumber.trim(),
+        streetName: studentStreetName.trim(),
+        address: composedStudentAddr,
+        landmark: studentLandmark.trim(),
+        school: schoolName.trim(),
+        city: studentCity.trim(),
+        state: state.trim()
+      });
       registerNewUser('student', {
         firebaseUid: resolvedUid,
         avatarUrl: resolvedAvatar,
@@ -623,7 +651,21 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
         school: schoolName.trim() || (classLevel === 'University Aspirant' ? 'School Leaver / Aspirant' : 'Secondary School'),
         schoolCode: studentSchoolCode.trim().toUpperCase() || undefined,
         referralCode: studentReferralCode.trim().toUpperCase() || undefined,
-        targetExam
+        targetExam,
+        houseNumber: studentHouseNumber.trim(),
+        streetName: studentStreetName.trim(),
+        address: composedStudentAddr,
+        landmark: studentLandmark.trim(),
+        city: studentCity.trim() || studentLoc.city,
+        state: state.trim() || studentLoc.state,
+        zoneId: studentLoc.zoneId,
+        zoneName: studentLoc.zoneName,
+        corridor: studentLoc.corridor,
+        zoneTier: studentLoc.zoneTier,
+        lat: studentLoc.lat,
+        lng: studentLoc.lng,
+        locationSource: 'user_confirmed',
+        locationConfirmedAt: new Date().toISOString()
       });
     } else if (selectedRole === 'parent') {
       const initialLinkedWards: LinkedWard[] = [];
@@ -642,6 +684,16 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
         });
       }
 
+      const composedParentAddr = composeStructuredAddress(parentHouseNumber, parentStreetName);
+      const parentLoc = classifyNigerianZoneAndTier({
+        houseNumber: parentHouseNumber.trim(),
+        streetName: parentStreetName.trim(),
+        address: composedParentAddr,
+        landmark: parentLandmark.trim(),
+        city: parentCity.trim(),
+        state: parentState.trim()
+      });
+
       registerNewUser('parent', {
         firebaseUid: resolvedUid,
         avatarUrl: resolvedAvatar,
@@ -654,8 +706,20 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
         pin: pin.trim() || '1234',
         wardName: wardName.trim() || (initialLinkedWards[0]?.studentName || 'Student Ward'),
         relationship: parentRelationship,
-        stateOfResidence: parentState,
-        cityOrLga: parentCity.trim() || 'Lagos',
+        stateOfResidence: parentState || parentLoc.state,
+        cityOrLga: parentCity.trim() || parentLoc.city,
+        houseNumber: parentHouseNumber.trim(),
+        streetName: parentStreetName.trim(),
+        address: composedParentAddr,
+        landmark: parentLandmark.trim(),
+        zoneId: parentLoc.zoneId,
+        zoneName: parentLoc.zoneName,
+        corridor: parentLoc.corridor,
+        zoneTier: parentLoc.zoneTier,
+        lat: parentLoc.lat,
+        lng: parentLoc.lng,
+        locationSource: 'user_confirmed',
+        locationConfirmedAt: new Date().toISOString(),
         academicGoals: parentAcademicGoals,
         notificationPreference: parentNotificationPref,
         allowAutomatedReports: parentAllowReports,
@@ -681,7 +745,19 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
           : resolvedHighestEd;
       const cleanInstitution = institution.trim();
       const cleanCourseOfStudy = courseOfStudy.trim();
-      const selectedZone = getBeninZoneById(tutorZoneId);
+      const composedTutorAddr = composeStructuredAddress(tutorHouseNumber, tutorStreetName, tutorAddress);
+      const isBeninInput = /edo/i.test(tutorState) && /benin/i.test(tutorCity);
+      const selectedZone = isBeninInput ? getBeninZoneById(tutorZoneId) : undefined;
+      const classifiedTutorLoc = classifyNigerianZoneAndTier({
+        houseNumber: tutorHouseNumber.trim(),
+        streetName: tutorStreetName.trim(),
+        address: composedTutorAddr,
+        landmark: tutorLandmark.trim(),
+        institution: cleanInstitution,
+        city: tutorCity.trim(),
+        state: tutorState.trim(),
+        zoneId: selectedZone ? selectedZone.id : undefined
+      });
 
       registerNewUser('tutor', {
         firebaseUid: resolvedUid,
@@ -693,15 +769,20 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
         email: resolvedEmail,
         phone: phone.trim(),
         gender: tutorGender,
-        city: tutorCity.trim() || 'Benin City',
-        state: tutorState,
-        address: tutorAddress.trim(),
+        city: tutorCity.trim() || classifiedTutorLoc.city,
+        state: tutorState || classifiedTutorLoc.state,
+        houseNumber: tutorHouseNumber.trim(),
+        streetName: tutorStreetName.trim(),
+        address: composedTutorAddr,
         landmark: tutorLandmark.trim(),
-        zoneId: tutorZoneId,
-        zoneName: selectedZone?.name || 'Egbaen Market / Upper Siluko Core',
-        corridor: selectedZone?.corridor || 'Egbaen / Upper Siluko Corridor',
-        lat: selectedZone?.lat || 6.4100,
-        lng: selectedZone?.lng || 5.5600,
+        zoneId: classifiedTutorLoc.zoneId,
+        zoneName: classifiedTutorLoc.zoneName,
+        corridor: classifiedTutorLoc.corridor,
+        zoneTier: classifiedTutorLoc.zoneTier,
+        lat: classifiedTutorLoc.lat,
+        lng: classifiedTutorLoc.lng,
+        locationSource: 'user_confirmed',
+        locationConfirmedAt: new Date().toISOString(),
         highestEducation: resolvedHighestEd,
         qualification: resolvedQualification,
         institution: cleanInstitution,
@@ -1902,6 +1983,110 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                       </p>
                     )}
                   </div>
+
+                  {/* Student Home Location & Structured Address (Private for Tutor Proximity Matching) */}
+                  <div className="bg-[#081220] border border-[#1E304F] rounded-xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-[#84E000]" />
+                        <span>Residential Address &amp; Tutor Zone</span>
+                      </span>
+                      <span className="text-[10px] text-slate-400">Private · Never shown publicly</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">House No.</label>
+                        <input
+                          type="text"
+                          value={studentHouseNumber}
+                          onChange={(e) => setStudentHouseNumber(e.target.value)}
+                          placeholder="e.g. No. 14"
+                          className="w-full min-h-[42px] bg-[#060D17] border border-[#1E304F] focus:border-[#84E000] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">Street Name</label>
+                        <input
+                          type="text"
+                          value={studentStreetName}
+                          onChange={(e) => setStudentStreetName(e.target.value)}
+                          placeholder="e.g. Upper Siluko Road / Admiralty Way"
+                          className="w-full min-h-[42px] bg-[#060D17] border border-[#1E304F] focus:border-[#84E000] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">Closest Landmark</label>
+                        <input
+                          type="text"
+                          value={studentLandmark}
+                          onChange={(e) => setStudentLandmark(e.target.value)}
+                          placeholder="e.g. Egbaen Market"
+                          className="w-full min-h-[42px] bg-[#060D17] border border-[#1E304F] focus:border-[#84E000] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">City / LGA</label>
+                        <input
+                          type="text"
+                          value={studentCity}
+                          onChange={(e) => setStudentCity(e.target.value)}
+                          placeholder="e.g. Benin City / Ikeja"
+                          className="w-full min-h-[42px] bg-[#060D17] border border-[#1E304F] focus:border-[#84E000] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">State</label>
+                        <select
+                          value={state}
+                          onChange={(e) => setState(e.target.value)}
+                          className="w-full min-h-[42px] bg-[#060D17] border border-[#1E304F] focus:border-[#84E000] rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
+                        >
+                          <option value="Edo">Edo</option>
+                          <option value="Lagos">Lagos</option>
+                          <option value="Abuja (FCT)">Abuja (FCT)</option>
+                          <option value="Rivers">Rivers</option>
+                          <option value="Oyo">Oyo</option>
+                          <option value="Delta">Delta</option>
+                          <option value="Ogun">Ogun</option>
+                          <option value="Enugu">Enugu</option>
+                          <option value="Anambra">Anambra</option>
+                          <option value="Imo">Imo</option>
+                          <option value="Kaduna">Kaduna</option>
+                          <option value="Kano">Kano</option>
+                          <option value="Kwara">Kwara</option>
+                          <option value="Ondo">Ondo</option>
+                          <option value="Osun">Osun</option>
+                          <option value="Akwa Ibom">Akwa Ibom</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const preview = classifyNigerianZoneAndTier({
+                        houseNumber: studentHouseNumber,
+                        streetName: studentStreetName,
+                        address: composeStructuredAddress(studentHouseNumber, studentStreetName),
+                        landmark: studentLandmark,
+                        school: schoolName,
+                        city: studentCity,
+                        state
+                      });
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-400">
+                          <span>
+                            Zone: <strong className="text-white">{preview.zoneName}</strong>
+                          </span>
+                          <span className={preview.zoneTier === 'COMMUNITY_ZONE' ? 'text-[#84E000] font-semibold' : 'text-sky-400 font-semibold'}>
+                            {preview.zoneTier === 'COMMUNITY_ZONE' ? 'Developing Community Tier' : 'Urban Metro Tier'}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </div>
               )}
 
@@ -2025,10 +2210,73 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                             required
                             value={parentCity}
                             onChange={(e) => setParentCity(e.target.value)}
-                            placeholder="e.g. Ikeja / Lekki / Port Harcourt"
-                            className="w-full bg-[#081220] border border-[#1E304F] focus:border-[#FF5B00] rounded-xl py-2.5 px-3 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                            placeholder="e.g. Benin City / Ikeja / Port Harcourt"
+                            className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-[#FF5B00] rounded-xl py-2.5 px-3 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
                           />
                         </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="text-xs font-semibold text-slate-300 block mb-1">
+                            House / Plot No. <span className="text-[#FF5B00] font-bold">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={parentHouseNumber}
+                            onChange={(e) => setParentHouseNumber(e.target.value)}
+                            placeholder="e.g. No. 12"
+                            className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-[#FF5B00] rounded-xl py-2.5 px-3 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="text-xs font-semibold text-slate-300 block mb-1">
+                            Street Name <span className="text-[#FF5B00] font-bold">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={parentStreetName}
+                            onChange={(e) => setParentStreetName(e.target.value)}
+                            placeholder="e.g. Ihama Road, GRA / Upper Siluko"
+                            className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-[#FF5B00] rounded-xl py-2.5 px-3 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-slate-300 block mb-1">
+                          Closest Landmark / Bus Stop <span className="text-[#FF5B00] font-bold">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={parentLandmark}
+                          onChange={(e) => setParentLandmark(e.target.value)}
+                          placeholder="e.g. Opposite Ugbowo Gate / Total Station"
+                          className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-[#FF5B00] rounded-xl py-2.5 px-3 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                        />
+                        {(() => {
+                          const parentPreview = classifyNigerianZoneAndTier({
+                            houseNumber: parentHouseNumber,
+                            streetName: parentStreetName,
+                            address: composeStructuredAddress(parentHouseNumber, parentStreetName),
+                            landmark: parentLandmark,
+                            city: parentCity,
+                            state: parentState
+                          });
+                          return (
+                            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span>
+                                Auto-assigned Zone: <strong className="text-white">{parentPreview.zoneName}</strong>
+                              </span>
+                              <span className={parentPreview.zoneTier === 'COMMUNITY_ZONE' ? 'text-[#84E000] font-semibold' : 'text-sky-400 font-semibold'}>
+                                {parentPreview.zoneTier === 'COMMUNITY_ZONE' ? 'Developing Community Zone' : 'Urban Metro Zone'}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div>
@@ -2497,35 +2745,49 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({
                         </div>
                       </div>
 
-                      {/* Residential Street Address & Landmark */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {/* Residential House Number, Street Name & Landmark */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                           <label className="text-xs font-semibold text-slate-300 block mb-1">
-                            Street Address (House &amp; Street Name) <span className="text-sky-400 font-bold">*</span>
+                            House / Plot No. <span className="text-sky-400 font-bold">*</span>
                           </label>
                           <input
                             type="text"
                             required
-                            value={tutorAddress}
-                            onChange={(e) => setTutorAddress(e.target.value)}
-                            placeholder="e.g. 14 Boundary Road, GRA"
-                            className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                            value={tutorHouseNumber}
+                            onChange={(e) => setTutorHouseNumber(e.target.value)}
+                            placeholder="e.g. No. 14"
+                            className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
                           />
                         </div>
 
-                        <div>
+                        <div className="sm:col-span-2">
                           <label className="text-xs font-semibold text-slate-300 block mb-1">
-                            Closest Landmark / Bus Stop <span className="text-sky-400 font-bold">*</span>
+                            Street Name <span className="text-sky-400 font-bold">*</span>
                           </label>
                           <input
                             type="text"
                             required
-                            value={tutorLandmark}
-                            onChange={(e) => setTutorLandmark(e.target.value)}
-                            placeholder="e.g. Opposite High Court Gate"
-                            className="w-full bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                            value={tutorStreetName}
+                            onChange={(e) => setTutorStreetName(e.target.value)}
+                            placeholder="e.g. Boundary Road, GRA"
+                            className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
                           />
                         </div>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-slate-300 block mb-1">
+                          Closest Landmark / Bus Stop <span className="text-sky-400 font-bold">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={tutorLandmark}
+                          onChange={(e) => setTutorLandmark(e.target.value)}
+                          placeholder="e.g. Opposite High Court Gate"
+                          className="w-full min-h-[42px] bg-[#081220] border border-[#1E304F] focus:border-sky-400 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none"
+                        />
                       </div>
 
                       {/* Benin City Micro-Zone & Corridor Selector */}

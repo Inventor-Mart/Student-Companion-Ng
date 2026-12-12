@@ -25,6 +25,7 @@ import {
   mergeTutorDataSafely,
   repairSpecificTutorRecord
 } from './src/utils/nigerianSubjects';
+import { autoAllocateUserLocation } from './src/utils/beninZoneMatcher';
 import {
   buildPublicTutorListing,
   isEligiblePublicTutorRecord,
@@ -163,12 +164,16 @@ export async function hydrateDirectoryUsersFromFirestore(idToken?: string | null
     if (!id) continue;
     const repaired = repairSpecificTutorRecord({ ...rest, id });
     if (repaired.user?.id) {
-      directoryUsers[repaired.user.id] = {
-        ...repaired.user,
-        directorySource: 'firestore',
+      const allocated = autoAllocateUserLocation(repaired.user);
+      const finalUser: ServerRegisteredUser = {
+        ...allocated.user,
+        directorySource: 'firestore'
       };
-      if (repaired.user.role === 'tutor') {
-        void syncPublicTutorToFirestore(repaired.user, idToken);
+      directoryUsers[finalUser.id] = finalUser;
+      if (allocated.changed) {
+        void syncDirectoryUserToFirestore(finalUser, idToken);
+      } else if (finalUser.role === 'tutor') {
+        void syncPublicTutorToFirestore(finalUser, idToken);
       }
     }
   }
@@ -583,7 +588,7 @@ function mergeTwoUsers(
     }
   }
 
-  return stripUndefinedDeep(repairSpecificTutorRecord(merged).user);
+  return stripUndefinedDeep(autoAllocateUserLocation(repairSpecificTutorRecord(merged).user).user);
 }
 
 function normalizeRawUser(
@@ -649,7 +654,7 @@ function normalizeRawUser(
     if (raw?.walletFrozenReason) base.walletFrozenReason = raw.walletFrozenReason;
   }
 
-  return stripUndefinedDeep(repairSpecificTutorRecord(base).user);
+  return stripUndefinedDeep(autoAllocateUserLocation(repairSpecificTutorRecord(base).user).user);
 }
 
 export function upsertServerUser(

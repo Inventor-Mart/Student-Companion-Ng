@@ -61,12 +61,45 @@ export interface DynamicBookingSplit {
 export const RATE_CARD = rateCardData;
 export const BENIN_ZONES_CONFIG = beninZonesData;
 
+export const LEGACY_ZONE_ID_ALIASES: Record<string, string> = {
+  comm_egbaen_market: 'egbaen_market_core',
+  comm_egbaen_north: 'egbaen_north_iguedayi',
+  comm_siluko_egor: 'siluko_egor_market',
+  comm_siluko_uwelu: 'siluko_uwelu',
+  comm_siluko_ogida: 'siluko_ogida',
+  comm_ugbowo_uniben: 'ugbowo_uniben_main_gate',
+  comm_ugbowo_bdpa: 'ugbowo_bdpa',
+  comm_ugbowo_uselu: 'ugbowo_south_uselu',
+  urb_sapele_country_home: 'sapele_rd_country_home',
+  urb_gra_ihama: 'gra_ihama_core',
+  urb_gra_boundary: 'gra_boundary_rd',
+  urb_airport_central: 'airport_rd_central',
+  urb_airport_irhirhi: 'airport_rd_irhirhi',
+  urb_ring_road: 'ring_road_kings_square',
+  urb_adesuwa: 'sapele_rd_adesuwa',
+  ugbowo: 'ugbowo_uniben_main_gate',
+  gra: 'gra_ihama_core',
+  egbaen: 'egbaen_market_core',
+  siluko: 'siluko_egor_market',
+  ring_road: 'ring_road_kings_square',
+  sapele_road: 'sapele_rd_adesuwa',
+  airport_road: 'airport_rd_central'
+};
+
+export function normalizeZoneId(zoneId?: string | null): string {
+  const clean = String(zoneId || '').trim();
+  if (!clean) return '';
+  return LEGACY_ZONE_ID_ALIASES[clean] || clean;
+}
+
 export function getAllBeninZones(): BeninZone[] {
   return beninZonesData.zones as BeninZone[];
 }
 
 export function getZoneById(zoneId: string): BeninZone | undefined {
-  return (beninZonesData.zones as BeninZone[]).find((z) => z.id === zoneId);
+  const normalized = normalizeZoneId(zoneId);
+  if (!normalized) return undefined;
+  return (beninZonesData.zones as BeninZone[]).find((z) => z.id === normalized);
 }
 
 export const getBeninZoneById = getZoneById;

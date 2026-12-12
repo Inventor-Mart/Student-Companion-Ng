@@ -29,7 +29,8 @@ import {
   Camera,
   Loader2,
   Radio,
-  Sparkles
+  Sparkles,
+  MapPin
 } from 'lucide-react';
 import { TutorDispatchInbox } from './TutorDispatchInbox';
 
@@ -62,7 +63,12 @@ import {
   getBeninZoneById,
   BENIN_ZONES_CONFIG
 } from '../../utils/zonePricing';
-import { matchBeninZoneByLandmark } from '../../utils/beninZoneMatcher';
+import {
+  classifyNigerianZoneAndTier,
+  composeStructuredAddress,
+  matchBeninZoneByLandmark,
+  splitStructuredAddress
+} from '../../utils/beninZoneMatcher';
 
 type TutorTab = 'overview' | 'dispatch' | 'sessions' | 'profile' | 'chat';
 type TutorSheet = 'earnings' | 'profile-core' | 'profile-credentials' | 'profile-exams' | 'timetable' | null;
@@ -72,6 +78,7 @@ export const TutorPortal: React.FC = () => {
     tutorBookings,
     activeTutorChatId,
     setActiveTutorChatId,
+    chatThreads,
     chatMessages,
     sendChatMessage,
     currentUserProfile,
@@ -80,6 +87,7 @@ export const TutorPortal: React.FC = () => {
     tutorRespondToBooking,
     getBookingJoinStatus,
     updateTutorProfile,
+    updateUserLocationProfile,
     updateUserAvatar,
     pendingPortalTab,
     clearPendingPortalTab
@@ -190,25 +198,48 @@ export const TutorPortal: React.FC = () => {
   const [editCourseOfStudy, setEditCourseOfStudy] = useState<string>(tutorData?.courseOfStudy || '');
   const [editCity, setEditCity] = useState<string>(tutorData?.city || 'Benin City');
   const [editState, setEditState] = useState<string>(tutorData?.state || 'Edo');
-  const [editAddress, setEditAddress] = useState<string>(tutorData?.address || '');
+  const initialSplitAddr = splitStructuredAddress(
+    tutorData?.address,
+    tutorData?.houseNumber,
+    tutorData?.streetName
+  );
+  const [editHouseNumber, setEditHouseNumber] = useState<string>(initialSplitAddr.houseNumber);
+  const [editStreetName, setEditStreetName] = useState<string>(initialSplitAddr.streetName);
   const [editLandmark, setEditLandmark] = useState<string>(tutorData?.landmark || '');
   const [editZoneId, setEditZoneId] = useState<string>(tutorData?.zoneId || 'egbaen_market_core');
   const [editZoneManualOverride, setEditZoneManualOverride] = useState<boolean>(false);
-  const [autoMatchedZoneInfo, setAutoMatchedZoneInfo] = useState<{ zoneId: string; zoneName: string; corridor: string } | null>(null);
+  const [isConfirmingTutorLocation, setIsConfirmingTutorLocation] = useState<boolean>(false);
+  const [autoMatchedZoneInfo, setAutoMatchedZoneInfo] = useState<{
+    zoneId: string;
+    zoneName: string;
+    corridor: string;
+    zoneTier?: 'COMMUNITY_ZONE' | 'STANDARD_URBAN';
+    isBeninMicroZone?: boolean;
+  } | null>(null);
+
+  const editAddress = composeStructuredAddress(editHouseNumber, editStreetName, tutorData?.address);
 
   useEffect(() => {
     if (editZoneManualOverride) return;
-    if (!editAddress.trim() && !editLandmark.trim()) return;
-    const match = matchBeninZoneByLandmark({
+    if (!editAddress.trim() && !editLandmark.trim() && !editCity.trim() && !editState.trim()) return;
+    const classified = classifyNigerianZoneAndTier({
+      houseNumber: editHouseNumber,
+      streetName: editStreetName,
       address: editAddress,
       landmark: editLandmark,
-      city: editCity
+      institution: editInstitution,
+      city: editCity,
+      state: editState
     });
-    if (match) {
-      setEditZoneId(match.zoneId);
-      setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
-    }
-  }, [editAddress, editLandmark, editCity, editZoneManualOverride]);
+    setEditZoneId(classified.zoneId);
+    setAutoMatchedZoneInfo({
+      zoneId: classified.zoneId,
+      zoneName: classified.zoneName,
+      corridor: classified.corridor,
+      zoneTier: classified.zoneTier,
+      isBeninMicroZone: classified.isBeninMicroZone
+    });
+  }, [editHouseNumber, editStreetName, editAddress, editLandmark, editCity, editState, editInstitution, editZoneManualOverride]);
   const [editTagline, setEditTagline] = useState<string>(
     tutorData?.tagline || `${tutorSpecialization} (Prep Specialist)`
   );
@@ -318,7 +349,19 @@ export const TutorPortal: React.FC = () => {
     }
     if (tutorData.city) setEditCity(tutorData.city);
     if (tutorData.state) setEditState(tutorData.state);
-    if (tutorData.address !== undefined) setEditAddress(tutorData.address);
+    if (
+      tutorData.houseNumber !== undefined ||
+      tutorData.streetName !== undefined ||
+      tutorData.address !== undefined
+    ) {
+      const nextSplit = splitStructuredAddress(
+        tutorData.address,
+        tutorData.houseNumber,
+        tutorData.streetName
+      );
+      setEditHouseNumber(nextSplit.houseNumber);
+      setEditStreetName(nextSplit.streetName);
+    }
     if (tutorData.landmark !== undefined) setEditLandmark(tutorData.landmark);
     if (tutorData.zoneId) setEditZoneId(tutorData.zoneId);
     if (tutorData.tagline) setEditTagline(tutorData.tagline);
@@ -338,6 +381,8 @@ export const TutorPortal: React.FC = () => {
     tutorData?.courseOfStudy,
     tutorData?.city,
     tutorData?.state,
+    tutorData?.houseNumber,
+    tutorData?.streetName,
     tutorData?.address,
     tutorData?.landmark,
     tutorData?.zoneId,
@@ -387,7 +432,18 @@ export const TutorPortal: React.FC = () => {
     }
 
     const nowIso = new Date().toISOString();
-    const selectedZone = getBeninZoneById(editZoneId);
+    const composedAddr = composeStructuredAddress(editHouseNumber, editStreetName, tutorData?.address);
+    const classifiedLoc = classifyNigerianZoneAndTier({
+      houseNumber: editHouseNumber.trim(),
+      streetName: editStreetName.trim(),
+      address: composedAddr,
+      landmark: editLandmark.trim(),
+      institution: cleanInst,
+      city: editCity.trim(),
+      state: editState.trim(),
+      zoneId: editZoneManualOverride ? editZoneId : undefined
+    });
+    const selectedBeninZone = getBeninZoneById(editZoneManualOverride ? editZoneId : classifiedLoc.zoneId);
 
     updateTutorProfile({
       proficientSubjects: cleanSubjects,
@@ -396,15 +452,20 @@ export const TutorPortal: React.FC = () => {
       qualification: resolvedQual,
       institution: cleanInst,
       courseOfStudy: cleanCourse,
-      city: editCity.trim() || 'Benin City',
-      state: editState.trim() || 'Edo',
-      address: editAddress.trim(),
+      city: editCity.trim() || classifiedLoc.city || 'Benin City',
+      state: editState.trim() || classifiedLoc.state || 'Edo',
+      houseNumber: editHouseNumber.trim(),
+      streetName: editStreetName.trim(),
+      address: composedAddr,
       landmark: editLandmark.trim(),
-      zoneId: editZoneId,
-      zoneName: selectedZone?.name || '',
-      corridor: selectedZone?.corridor || '',
-      lat: selectedZone?.lat,
-      lng: selectedZone?.lng,
+      zoneId: selectedBeninZone?.id || classifiedLoc.zoneId,
+      zoneName: selectedBeninZone?.name || classifiedLoc.zoneName,
+      corridor: selectedBeninZone?.corridor || classifiedLoc.corridor,
+      zoneTier: selectedBeninZone?.zone_tier || classifiedLoc.zoneTier,
+      lat: selectedBeninZone?.lat ?? classifiedLoc.lat,
+      lng: selectedBeninZone?.lng ?? classifiedLoc.lng,
+      locationSource: 'user_confirmed',
+      locationConfirmedAt: nowIso,
       tagline: editTagline.trim() || `${resolvedSpecialization} Specialist`,
       bio: editBio.trim(),
       hourlyRate: Number(editHourlyRate) || 3500,
@@ -445,9 +506,75 @@ export const TutorPortal: React.FC = () => {
   const pendingCount = myBookings.filter(b => b.status === 'pending_parent' || b.status === 'pending_tutor').length;
   const availableSlotsCount = editTimetable.filter(s => s.isAvailable).length;
 
-  const currentChatId = activeTutorChatId || tutorId;
+  const inboxContacts = React.useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        role: 'student' | 'parent';
+        lastMessageText?: string;
+        lastMessageAt?: string;
+        updatedAtMs: number;
+      }
+    >();
+
+    for (const thread of chatThreads) {
+      const targetId = thread.learnerId || thread.participantIds?.find(id => id !== tutorId);
+      if (!targetId) continue;
+      map.set(targetId, {
+        id: targetId,
+        name: thread.learnerName || thread.participantNames?.[targetId] || 'Learner',
+        role: thread.learnerRole === 'parent' ? 'parent' : 'student',
+        lastMessageText: thread.lastMessageText,
+        lastMessageAt: thread.lastMessageAt,
+        updatedAtMs: thread.updatedAtMs || 0
+      });
+    }
+
+    for (const b of myBookings) {
+      const targetId = b.studentId || b.parentId;
+      if (!targetId) continue;
+      const existing = map.get(targetId);
+      if (!existing) {
+        map.set(targetId, {
+          id: targetId,
+          name: b.studentName || 'Booked Student',
+          role: 'student',
+          lastMessageText: `${b.subject} (${b.bookingType})`,
+          lastMessageAt: b.date,
+          updatedAtMs: 0
+        });
+      }
+    }
+
+    Object.entries(chatMessages).forEach(([key, msgs]) => {
+      if (!key || key === tutorId || map.has(key)) return;
+      const last = msgs[msgs.length - 1];
+      const detectedRole = last?.sender === 'parent' ? 'parent' : 'student';
+      map.set(key, {
+        id: key,
+        name: last?.senderName || (detectedRole === 'parent' ? 'Parent' : 'Student'),
+        role: detectedRole,
+        lastMessageText: last?.text,
+        lastMessageAt: last?.timestamp,
+        updatedAtMs: last?.createdAtMs || 0
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [chatThreads, myBookings, chatMessages, tutorId]);
+
+  const currentChatId = activeTutorChatId || inboxContacts[0]?.id || tutorId;
+  const activeThreadContact = inboxContacts.find(c => c.id === currentChatId);
   const currentMessages = chatMessages[currentChatId] || [];
   const latestMessage = currentMessages[currentMessages.length - 1];
+
+  useEffect(() => {
+    if (activeTab === 'chat' && !activeTutorChatId && inboxContacts[0]?.id) {
+      setActiveTutorChatId(inboxContacts[0].id);
+    }
+  }, [activeTab, activeTutorChatId, inboxContacts, setActiveTutorChatId]);
 
   // Calculate real 80% net tutor earnings and 20% system service fee from real bookings
   const completedBookings = myBookings.filter(b => b.status === 'completed');
@@ -483,9 +610,12 @@ export const TutorPortal: React.FC = () => {
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
+    if (!chatInput.trim() || !currentChatId || currentChatId === tutorId) return;
     playSound.correct();
-    sendChatMessage(currentChatId, chatInput.trim(), 'tutor');
+    sendChatMessage(currentChatId, chatInput.trim(), 'tutor', {
+      targetName: activeThreadContact?.name,
+      targetRole: activeThreadContact?.role || 'student'
+    });
     setChatInput('');
   };
 
@@ -701,6 +831,59 @@ export const TutorPortal: React.FC = () => {
             animate="visible"
             className="space-y-3.5"
           >
+            {!tutorData?.locationConfirmedAt && (
+              <div className="rounded-2xl p-3.5 bg-[#14203D] border border-[#84CC16]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <MapPin className="w-4 h-4 text-[#84CC16] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-black text-white">
+                      Confirm Your Teaching Zone &amp; Private Home Address
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                      Assigned zone: <strong className="text-[#84CC16]">{tutorData?.zoneName || 'Benin City Central'}</strong>
+                      {' · '}
+                      <span className="font-mono text-slate-200">
+                        {tutorData?.zoneTier === 'COMMUNITY_ZONE' ? 'Developing Community Tier' : 'Urban Metro Tier'}
+                      </span>
+                      {(editHouseNumber || editStreetName) && (
+                        <> · {composeStructuredAddress(editHouseNumber, editStreetName)}</>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isConfirmingTutorLocation}
+                    onClick={async () => {
+                      playSound.tileTap();
+                      setIsConfirmingTutorLocation(true);
+                      try {
+                        await updateUserLocationProfile({ confirm: true });
+                        playSound.correct();
+                      } finally {
+                        setIsConfirmingTutorLocation(false);
+                      }
+                    }}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] text-slate-950 font-black text-xs cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isConfirmingTutorLocation ? 'Saving...' : 'Confirm Zone'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound.tileTap();
+                      setActiveSheet('profile-core');
+                    }}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0D1527] hover:bg-slate-900 border border-slate-700 text-slate-200 font-bold text-xs cursor-pointer"
+                  >
+                    Edit Address
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* FULL-WIDTH HERO BENTO TILE: EARNINGS & PAYOUT */}
             <motion.div
               variants={tileVariants}
@@ -1465,24 +1648,64 @@ export const TutorPortal: React.FC = () => {
         )}
 
         {/* =====================================================================
-            TAB 4: MASKED CHAT (Single-Scroll Viewport Fitted)
+            TAB 4: MASKED MULTI-THREAD INBOX (Students & Parents)
            ===================================================================== */}
         {activeTab === 'chat' && (
           <div className="flex-1 min-h-0 bg-[#14203D] rounded-3xl border-2 border-[#84CC16]/40 flex flex-col overflow-hidden shadow-2xl">
             {/* Chat Header */}
-            <div className="px-4 py-3 bg-[#0D1527] border-b border-slate-800 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-[#FF5B00]/20 border border-[#FF5B00]/50 flex items-center justify-center text-[#FF5B00] shrink-0">
-                  <MessageSquare className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-black text-white">Direct Student Communication</h4>
-                  <span className="text-[10px] text-[#84CC16] font-bold flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3" />
-                    Masked Channel (Privacy Protected)
-                  </span>
+            <div className="px-4 py-3 bg-[#0D1527] border-b border-slate-800 space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-2xl bg-[#FF5B00]/20 border border-[#FF5B00]/50 flex items-center justify-center text-[#FF5B00] shrink-0">
+                    <MessageSquare className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-black text-white">
+                      {activeThreadContact
+                        ? `${activeThreadContact.name} (${activeThreadContact.role === 'parent' ? 'Parent' : 'Student'})`
+                        : 'Student & Parent Inbox'}
+                    </h4>
+                    <span className="text-[10px] text-[#84CC16] font-bold flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3" />
+                      Live Masked 1-on-1 Channel · {inboxContacts.length} Thread{inboxContacts.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
                 </div>
               </div>
+
+              {inboxContacts.length > 0 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  {inboxContacts.map(contact => {
+                    const isSelected = contact.id === currentChatId;
+                    return (
+                      <button
+                        key={contact.id}
+                        type="button"
+                        onClick={() => {
+                          playSound.tileTap();
+                          setActiveTutorChatId(contact.id);
+                        }}
+                        className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-left shrink-0 transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#84CC16] text-slate-950 border-[#A3E635] font-black'
+                            : 'bg-[#14203D] text-slate-200 border-slate-700 hover:border-[#84CC16]/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                          <span className="truncate max-w-[120px]">{contact.name}</span>
+                          <span
+                            className={`text-[9px] uppercase px-1 py-0.5 rounded ${
+                              isSelected ? 'bg-slate-950/15 text-slate-950' : 'bg-slate-900 text-[#84CC16]'
+                            }`}
+                          >
+                            {contact.role}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Messages Feed */}
@@ -1490,9 +1713,9 @@ export const TutorPortal: React.FC = () => {
               {currentMessages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-2">
                   <MessageSquare className="w-9 h-9 text-[#84CC16] opacity-75" />
-                  <span className="text-xs text-white font-black">No messages yet</span>
+                  <span className="text-xs text-white font-black">No messages in this thread yet</span>
                   <p className="text-[11px] text-slate-300 max-w-xs">
-                    When a student or parent with an active booking messages you, their conversation will appear here.
+                    When a student or parent messages you from the marketplace or their booking card, their thread appears here in real time.
                   </p>
                 </div>
               ) : (
@@ -1503,8 +1726,18 @@ export const TutorPortal: React.FC = () => {
                       key={msg.id}
                       className={`flex flex-col ${isTutor ? 'items-end' : 'items-start'}`}
                     >
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-1 px-1">
+                        <span className="font-bold text-slate-200">
+                          {isTutor
+                            ? 'You'
+                            : `${msg.senderName || activeThreadContact?.name || 'Learner'} · ${
+                                msg.sender === 'parent' ? 'Parent' : 'Student'
+                              }`}
+                        </span>
+                        <span className="tabular-nums">· {msg.timestamp}</span>
+                      </div>
                       <div
-                        className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs shadow-md ${
+                        className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs shadow-md break-words ${
                           isTutor
                             ? 'bg-[#FF5B00] text-white rounded-br-sm font-medium'
                             : 'bg-[#14203D] text-slate-100 rounded-bl-sm border border-[#84CC16]/40'
@@ -1512,7 +1745,6 @@ export const TutorPortal: React.FC = () => {
                       >
                         <p className="leading-relaxed">{msg.text}</p>
                       </div>
-                      <span className="text-[10px] text-slate-400 mt-1 font-mono">{msg.timestamp}</span>
                     </div>
                   );
                 })
@@ -1528,13 +1760,18 @@ export const TutorPortal: React.FC = () => {
                 type="text"
                 value={chatInput}
                 onChange={e => setChatInput(e.target.value)}
-                placeholder="Send masked message to student..."
-                className="flex-1 bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-2xl px-3.5 py-2.5 text-xs text-white placeholder-slate-400 focus:outline-none"
+                disabled={!activeThreadContact}
+                placeholder={
+                  activeThreadContact
+                    ? `Reply to ${activeThreadContact.name}...`
+                    : 'Select a student or parent thread above...'
+                }
+                className="flex-1 min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] disabled:opacity-50 rounded-2xl px-3.5 py-2.5 text-xs text-white placeholder-slate-400 focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={!chatInput.trim()}
-                className="p-3 rounded-2xl bg-[#84CC16] hover:bg-[#A3E635] disabled:opacity-40 text-slate-950 font-black transition-all cursor-pointer active:scale-95 shrink-0"
+                disabled={!chatInput.trim() || !activeThreadContact}
+                className="min-h-[44px] min-w-[44px] p-3 rounded-2xl bg-[#84CC16] hover:bg-[#A3E635] disabled:opacity-40 text-slate-950 font-black transition-all cursor-pointer active:scale-95 shrink-0 flex items-center justify-center"
                 title="Send Message"
               >
                 <Send className="w-4 h-4" />
@@ -2006,68 +2243,99 @@ export const TutorPortal: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Street Address & Nearest Landmark */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Private House No., Street Name & Nearest Landmark */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="text-[11px] font-bold text-slate-200 block mb-1">
-                        Street Address (House &amp; Street Name)
+                        House / Flat No.
                       </label>
                       <input
                         type="text"
-                        value={editAddress}
-                        onChange={e => setEditAddress(e.target.value)}
-                        placeholder="e.g. 14 Boundary Road, GRA"
+                        value={editHouseNumber}
+                        onChange={e => setEditHouseNumber(e.target.value)}
+                        placeholder="e.g. No. 14"
                         className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-400 focus:outline-none"
                       />
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="text-[11px] font-bold text-slate-200 block mb-1">
-                        Closest Landmark / Bus Stop
+                        Street Name (Kept Private from Marketplace)
                       </label>
                       <input
                         type="text"
-                        value={editLandmark}
-                        onChange={e => setEditLandmark(e.target.value)}
-                        placeholder="e.g. Opposite High Court Gate"
+                        value={editStreetName}
+                        onChange={e => setEditStreetName(e.target.value)}
+                        placeholder="e.g. Boundary Road, GRA"
                         className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-400 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  {/* Benin City Micro-Zone & Corridor Selector */}
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-200 block mb-1">
+                      Closest Landmark / Bus Stop
+                    </label>
+                    <input
+                      type="text"
+                      value={editLandmark}
+                      onChange={e => setEditLandmark(e.target.value)}
+                      placeholder="e.g. Opposite High Court Gate"
+                      className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white placeholder-slate-400 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Benin City Micro-Zone & Nationwide Community/Urban Tier */}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-bold text-slate-200">
-                        Home Micro-Zone &amp; Corridor (Neighborhood Matching)
+                        {(!editState.trim() || /edo/i.test(editState)) && /benin/i.test(editCity || 'Benin City')
+                          ? 'Home Micro-Zone & Corridor (Benin City Matching)'
+                          : 'Nationwide Zone & Community / Urban Tier'}
                       </label>
-                      <span className="text-[10px] text-[#84CC16] font-semibold">Matched with Local Families</span>
+                      <span className="text-[10px] text-[#84CC16] font-semibold">
+                        {autoMatchedZoneInfo?.zoneTier === 'COMMUNITY_ZONE'
+                          ? 'Developing Community Tier'
+                          : 'Urban Metro Tier'}
+                      </span>
                     </div>
-                    <select
-                      value={editZoneId}
-                      onChange={e => {
-                        setEditZoneId(e.target.value);
-                        setEditZoneManualOverride(true);
-                      }}
-                      className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
-                    >
-                      {BENIN_ZONES_CONFIG.corridor_groups.map(corridor => {
-                        const zonesInCorridor = getAllBeninZones().filter(z => z.corridor === corridor);
-                        return (
-                          <optgroup key={corridor} label={corridor}>
-                            {zonesInCorridor.map(z => (
-                              <option key={z.id} value={z.id}>
-                                {z.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        );
-                      })}
-                    </select>
+                    {(!editState.trim() || /edo/i.test(editState)) && /benin/i.test(editCity || 'Benin City') ? (
+                      <select
+                        value={getBeninZoneById(editZoneId) ? editZoneId : 'ring_road_kings_square'}
+                        onChange={e => {
+                          setEditZoneId(e.target.value);
+                          setEditZoneManualOverride(true);
+                        }}
+                        className="w-full min-h-[44px] bg-[#14203D] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl py-2 px-3 text-xs text-white focus:outline-none"
+                      >
+                        {BENIN_ZONES_CONFIG.corridor_groups.map(corridor => {
+                          const zonesInCorridor = getAllBeninZones().filter(z => z.corridor === corridor);
+                          return (
+                            <optgroup key={corridor} label={corridor}>
+                              {zonesInCorridor.map(z => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name} ({z.zone_tier === 'COMMUNITY_ZONE' ? 'Community' : 'Urban'})
+                                </option>
+                              ))}
+                            </optgroup>
+                          );
+                        })}
+                      </select>
+                    ) : (
+                      <div className="w-full min-h-[44px] bg-[#0D1527] border border-slate-700 rounded-xl py-2.5 px-3 text-xs text-slate-200 flex items-center justify-between gap-2">
+                        <span className="font-semibold truncate">
+                          {autoMatchedZoneInfo?.zoneName || `${editCity || 'City'}, ${editState || 'Nigeria'}`}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#84CC16] shrink-0">
+                          {autoMatchedZoneInfo?.corridor || 'National Tier'}
+                        </span>
+                      </div>
+                    )}
                     {autoMatchedZoneInfo && !editZoneManualOverride && (
                       <div className="mt-1.5 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-[11px] text-emerald-300">
                         <span className="flex items-center gap-1.5 font-medium">
                           <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          Auto-matched from address/landmark: <strong>{autoMatchedZoneInfo.zoneName}</strong> ({autoMatchedZoneInfo.corridor})
+                          Classified: <strong>{autoMatchedZoneInfo.zoneName}</strong> ·{' '}
+                          {autoMatchedZoneInfo.zoneTier === 'COMMUNITY_ZONE' ? 'Developing Community' : 'Urban Metro'}
                         </span>
                         <span className="text-[10px] text-emerald-400 font-mono">Auto-assigned</span>
                       </div>
@@ -2080,13 +2348,22 @@ export const TutorPortal: React.FC = () => {
                           onClick={() => {
                             setEditZoneManualOverride(false);
                             const match = matchBeninZoneByLandmark({
+                              houseNumber: editHouseNumber,
+                              streetName: editStreetName,
                               address: editAddress,
                               landmark: editLandmark,
-                              city: editCity
+                              city: editCity,
+                              state: editState
                             });
                             if (match) {
                               setEditZoneId(match.zoneId);
-                              setAutoMatchedZoneInfo({ zoneId: match.zoneId, zoneName: match.zoneName, corridor: match.corridor });
+                              setAutoMatchedZoneInfo({
+                                zoneId: match.zoneId,
+                                zoneName: match.zoneName,
+                                corridor: match.corridor,
+                                zoneTier: match.zoneTier,
+                                isBeninMicroZone: true
+                              });
                             }
                           }}
                           className="text-[#84CC16] hover:underline font-medium cursor-pointer"

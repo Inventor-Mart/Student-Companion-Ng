@@ -2,26 +2,27 @@ import type { Express, Request, Response } from 'express';
 import {
   getAllBeninZones,
   getZoneById,
-  calculateZoneDistanceKm,
-  resolveTransportFee,
+  normalizeZoneId,
+  calculateCoordsRoadDistanceKm,
   resolveRateCardItem,
   calculateDynamicBookingSplit,
   isCommunityZoneOfflineDistanceAllowed,
   type ZoneTier,
   type LessonMode
 } from './src/utils/zonePricing';
+import { classifyNigerianZoneAndTier, composeStructuredAddress } from './src/utils/beninZoneMatcher';
+import type { PublicTutorListing } from './src/utils/publicTutorProjection';
 import rateCardData from './src/config/rateCard.json';
 import beninZonesData from './src/config/beninZones.json';
 import {
   verifyFirebaseBearerToken,
-  debitWalletLedger,
-  creditWalletLedger,
-  hydrateWalletLedgerFromFirestore,
-  syncWalletLedgerToFirestore
+  type VerifiedAuthUser
 } from './serverLedger';
 import {
   extractFirebaseBearerToken,
+  extractRequestAuthToken,
   fsRestGetDoc,
+  fsRestListDocs,
   fsRestSetDoc
 } from './serverFirestoreRest';
 import { GoogleGenAI } from '@google/genai';
@@ -31,6 +32,8 @@ interface ConciergeRequestBody {
   audioBase64?: string;
   parentContext?: {
     zoneId?: string;
+    city?: string;
+    state?: string;
     childName?: string;
     classLevel?: string;
     parentPhone?: string;
@@ -38,12 +41,11 @@ interface ConciergeRequestBody {
   };
 }
 
-// In-memory active dispatch store for real-time wave broadcasting fallback
+// Public broadcast record (ZERO private home address or parentPhone before tutor acceptance)
 interface InMemoryDispatch {
   id: string;
   parentId: string;
   parentName: string;
-  parentPhone: string;
   childId: string;
   childName: string;
   classLevel: string;
@@ -52,6 +54,8 @@ interface InMemoryDispatch {
   durationMin: number;
   zoneTier: ZoneTier;
   zoneId: string;
+  zoneName: string;
+  corridor: string;
   maskedLandmark: string;
   genderPreference: 'female_only' | 'any';
   ninVerifiedOnly: boolean;
@@ -74,9 +78,25 @@ interface InMemoryDispatch {
   createdAt: string;
 }
 
+interface PrivateDispatchDetails {
+  parentId: string;
+  parentPhone: string;
+  houseNumber: string;
+  streetName: string;
+  exactAddress: string;
+  landmark: string;
+}
+
 const activeDispatches = new Map<string, InMemoryDispatch>();
+const privateDispatchDetails = new Map<string, PrivateDispatchDetails>();
 const parentChildrenStore = new Map<string, any[]>();
 const tutorLessonReportsStore = new Map<string, any[]>();
+
+export interface DispatchAndPodRouteOptions {
+  verifyAdminHmacToken?: (token: string) => { ok: boolean; email?: string } | boolean;
+  verifyUserSessionToken?: (token: string) => { ok: boolean; uid?: string; email?: string; error?: string };
+  getPublicTutorCandidates?: () => Promise<PublicTutorListing[]> | PublicTutorListing[];
+}
 
 // Helper to initialize or retrieve Gemini client
 function getGenAI(): GoogleGenAI | null {
@@ -95,9 +115,33 @@ function getGenAI(): GoogleGenAI | null {
  */
 export function registerDispatchAndPodRoutes(
   app: Express,
-  verifyAdminHmacToken?: (token: string) => { ok: boolean; email?: string } | boolean
+  optionsOrVerifier?:
+    | DispatchAndPodRouteOptions
+    | ((token: string) => { ok: boolean; email?: string } | boolean)
 ) {
-  const adminVerifier = verifyAdminHmacToken as any;
+  const options: DispatchAndPodRouteOptions =
+    typeof optionsOrVerifier === 'function'
+      ? { verifyAdminHmacToken: optionsOrVerifier }
+      : optionsOrVerifier || {};
+  const adminVerifier = options.verifyAdminHmacToken as any;
+  const userSessionVerifier = options.verifyUserSessionToken;
+  const getPublicTutorCandidates = options.getPublicTutorCandidates;
+
+  const verifyDispatchActor = async (req: Request): Promise<VerifiedAuthUser | null> => {
+    const rawToken = extractRequestAuthToken(req);
+    if (rawToken && rawToken.startsWith('scuser.') && userSessionVerifier) {
+      const verified = userSessionVerifier(rawToken);
+      if (verified.ok && verified.uid) {
+        return {
+          uid: verified.uid,
+          email: verified.email || `${verified.uid}@phone.studentcompanion.ng`,
+          emailVerified: true,
+          isSuperAdmin: false
+        };
+      }
+    }
+    return verifyFirebaseBearerToken(req, adminVerifier);
+  };
 
   // ---------------------------------------------------------------------------
   // 1. AI Voice & Text Booking Concierge (Powered by Gemini)
@@ -115,14 +159,14 @@ export function registerDispatchAndPodRoutes(
         classLevel: ctx.classLevel || 'Primary 3',
         subject: 'Mathematics',
         serviceFormat: 'OFFLINE_POD' as LessonMode,
-        zoneId: ctx.zoneId || 'comm_egbaen_market',
+        zoneId: normalizeZoneId(ctx.zoneId) || 'egbaen_market_core',
         genderPreference: 'any',
         intent: 'book_lesson'
       };
 
       if (ai && (userText || audioBase64)) {
         try {
-          const systemPrompt = `You are the Student Companion Parent Booking Concierge for Benin City, Edo State, Nigeria.
+          const systemPrompt = `You are the Student Companion Parent Booking Concierge for Benin City and nationwide Nigeria.
 Parents may speak or type in English or Nigerian Pidgin (e.g., "I need tutor for my pikin in Primary 2 near Egbaen Market", "Find female teacher for WAEC Maths").
 Analyze the user request and output JSON strictly conforming to this schema:
 {
@@ -130,14 +174,14 @@ Analyze the user request and output JSON strictly conforming to this schema:
   "classLevel": "Nursery 1" | "Nursery 2" | "KG 1" | "KG 2" | "Primary 1" | "Primary 2" | "Primary 3" | "Primary 4" | "Primary 5" | "Primary 6" | "JSS 1" | "JSS 2" | "JSS 3" | "SS 1" | "SS 2" | "SS 3" | "WAEC/JAMB",
   "subject": "string (e.g. Mathematics, English, Phonics, Sciences)",
   "serviceFormat": "OFFLINE_POD" | "ONLINE_POD" | "OFFLINE_1ON1" | "ONLINE_1ON1" | "OFFLINE_EXAM_PREP" | "ONLINE_EXAM_PREP",
-  "zoneId": "comm_egbaen_market" | "comm_egbaen_north" | "comm_siluko_egor" | "comm_siluko_uwelu" | "comm_siluko_ogida" | "comm_ugbowo_uniben" | "comm_ugbowo_bdpa" | "comm_ugbowo_uselu" | "comm_sapele_country_home" | "urb_gra_ihama" | "urb_gra_boundary" | "urb_airport_central" | "urb_airport_irhirhi" | "urb_ringroad_kings_square" | "urb_sapele_adesuwa",
+  "zoneId": "egbaen_market_core" | "egbaen_north_iguedayi" | "siluko_egor_market" | "siluko_uwelu" | "siluko_ogida" | "ugbowo_uniben_main_gate" | "ugbowo_bdpa" | "ugbowo_south_uselu" | "sapele_rd_country_home" | "gra_ihama_core" | "gra_boundary_rd" | "airport_rd_central" | "airport_rd_irhirhi" | "ring_road_kings_square" | "sapele_rd_adesuwa",
   "genderPreference": "female_only" | "any",
   "spokenResponse": "string (Warm, comforting Nigerian educator voice explaining the rate, format, 4-digit check-in PIN safeguard, and escrow guarantee in 2-3 sentences)"
 }
 Important:
 - If learner is Nursery, KG, or Primary 1-2, online pods are NOT allowed; recommend OFFLINE_POD or OFFLINE_1ON1.
-- In COMMUNITY_ZONE (Egbaen, Siluko, Ugbowo), 60m Offline Pod is only ₦500 per student.
-- In STANDARD_URBAN (GRA, Airport Rd, Ring Rd), rates follow the urban card (e.g. ₦1,200 Pod, ₦3,000 1-on-1).
+- In COMMUNITY_ZONE (Egbaen, Siluko, Ugbowo, and developing communities nationwide), 60m Offline Pod is only ₦500 per student.
+- In STANDARD_URBAN (GRA, Airport Rd, Ring Rd, Sapele Rd, and urban hubs), rates follow the urban card (e.g. ₦1,200 Pod, ₦3,000 1-on-1).
 Return raw JSON only, without markdown fences.`;
 
           const contents: any[] = [];
@@ -172,8 +216,22 @@ Return raw JSON only, without markdown fences.`;
         }
       }
 
-      // Rule-based fallback if AI did not provide spoken response
-      const matchedZone = getZoneById(extractedData.zoneId) || getAllBeninZones()[0];
+      // Rule-based fallback & canonical zone classification
+      const normalizedConciergeZone = normalizeZoneId(extractedData.zoneId);
+      const beninMatch = getZoneById(normalizedConciergeZone);
+      const classified = classifyNigerianZoneAndTier({
+        zoneId: normalizedConciergeZone,
+        city: ctx.city,
+        state: ctx.state,
+        landmark: userText
+      });
+      const matchedZone = beninMatch || {
+        id: classified.zoneId,
+        name: classified.zoneName,
+        corridor: classified.corridor,
+        zone_tier: classified.zoneTier,
+        landmarks: [classified.zoneName]
+      };
       const zoneTier = matchedZone.zone_tier;
 
       // Disallow online pod and exam prep for early years
@@ -238,7 +296,7 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.post('/api/dispatch/request', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required to broadcast dispatch request.' });
       }
@@ -251,6 +309,11 @@ Return raw JSON only, without markdown fences.`;
         serviceFormat,
         durationMin,
         zoneId,
+        city,
+        state,
+        houseNumber = '',
+        streetName = '',
+        address = '',
         maskedLandmark,
         genderPreference = 'any',
         ninVerifiedOnly = false,
@@ -258,25 +321,55 @@ Return raw JSON only, without markdown fences.`;
         targetTutorId,
         estimatedDistanceKm = 0.0,
         parentName,
-        parentPhone
+        parentPhone,
+        lat,
+        lng
       } = req.body || {};
 
       if (!childName || !classLevel || !subject || !serviceFormat || !zoneId) {
         return res.status(400).json({ success: false, error: 'Missing required dispatch parameters.' });
       }
 
-      const zone = getZoneById(zoneId);
-      if (!zone) {
-        return res.status(400).json({ success: false, error: 'Invalid Benin City micro-zone identifier.' });
-      }
+      const normalizedZoneId = normalizeZoneId(zoneId);
+      const beninZone = getZoneById(normalizedZoneId);
+      const classified = classifyNigerianZoneAndTier({
+        zoneId: normalizedZoneId,
+        city,
+        state,
+        landmark: maskedLandmark,
+        houseNumber,
+        streetName,
+        address,
+        lat: typeof lat === 'number' ? lat : undefined,
+        lng: typeof lng === 'number' ? lng : undefined
+      });
+      const resolvedZone = beninZone
+        ? {
+            id: beninZone.id,
+            name: beninZone.name,
+            corridor: beninZone.corridor,
+            zone_tier: beninZone.zone_tier,
+            lat: beninZone.lat,
+            lng: beninZone.lng,
+            landmarks: beninZone.landmarks
+          }
+        : {
+            id: classified.zoneId,
+            name: classified.zoneName,
+            corridor: classified.corridor,
+            zone_tier: classified.zoneTier,
+            lat: classified.lat,
+            lng: classified.lng,
+            landmarks: [maskedLandmark || classified.zoneName]
+          };
 
       // Check Community Zone 7km limit for offline classes
       const isOnline = String(serviceFormat).startsWith('ONLINE');
-      if (!isOnline && zone.zone_tier === 'COMMUNITY_ZONE') {
+      if (!isOnline && resolvedZone.zone_tier === 'COMMUNITY_ZONE') {
         if (!isCommunityZoneOfflineDistanceAllowed(Number(estimatedDistanceKm))) {
           return res.status(400).json({
             success: false,
-            error: 'Offline tutoring in Community Zones is capped within 7.0 km to keep keke transport affordable.'
+            error: 'Offline tutoring in Community Zones is capped within 7.0 km to keep transport affordable.'
           });
         }
       }
@@ -288,7 +381,7 @@ Return raw JSON only, without markdown fences.`;
 
       // Calculate authoritative rate from rate card
       const split = calculateDynamicBookingSplit({
-        zoneTier: zone.zone_tier,
+        zoneTier: resolvedZone.zone_tier,
         gradeCategory: classLevel,
         mode: serviceFormat as LessonMode,
         distanceKm: Number(estimatedDistanceKm),
@@ -302,26 +395,72 @@ Return raw JSON only, without markdown fences.`;
       const now = new Date();
       const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString(); // 15-minute dispatch wave
 
-      // Discover 3-5 candidate tutors in matching corridor / zone
-      const candidateTutorIds: string[] = targetTutorId ? [targetTutorId] : [];
-      if (!targetTutorId) {
-        candidateTutorIds.push('tutor_benin_verified_1', 'tutor_benin_verified_2', 'tutor_benin_verified_3');
+      // Discover live eligible candidate tutors strictly matched by zone, corridor, distance, subject, NIN & gender
+      let candidateTutorIds: string[] = [];
+      if (targetTutorId) {
+        candidateTutorIds = [String(targetTutorId)];
+      } else if (getPublicTutorCandidates) {
+        try {
+          const allPublicTutors = await getPublicTutorCandidates();
+          const wantedSubject = String(subject || '').toLowerCase();
+          const scored = allPublicTutors
+            .filter((t: any) => {
+              if (!t?.id || t.status === 'hidden') return false;
+              if (t.availableForDispatch === false) return false;
+              if (ninVerifiedOnly && !t.isNinVerified) return false;
+              if (genderPreference === 'female_only' && t.gender && t.gender !== 'Female') return false;
+              const tLat = typeof t.lat === 'number' ? t.lat : resolvedZone.lat;
+              const tLng = typeof t.lng === 'number' ? t.lng : resolvedZone.lng;
+              const dist = calculateCoordsRoadDistanceKm(resolvedZone.lat, resolvedZone.lng, tLat, tLng);
+              if (!isOnline && resolvedZone.zone_tier === 'COMMUNITY_ZONE' && !isCommunityZoneOfflineDistanceAllowed(dist)) {
+                return false;
+              }
+              return true;
+            })
+            .map((t: any) => {
+              const tZoneId = normalizeZoneId(t.zoneId);
+              const tLat = typeof t.lat === 'number' ? t.lat : resolvedZone.lat;
+              const tLng = typeof t.lng === 'number' ? t.lng : resolvedZone.lng;
+              const dist = tZoneId === resolvedZone.id ? 0 : calculateCoordsRoadDistanceKm(resolvedZone.lat, resolvedZone.lng, tLat, tLng);
+              const subjectMatch = Array.isArray(t.subjects)
+                ? t.subjects.some((s: string) => {
+                    const lower = String(s || '').toLowerCase();
+                    return lower.includes(wantedSubject) || wantedSubject.includes(lower);
+                  })
+                : false;
+              let score = 0;
+              if (tZoneId === resolvedZone.id) score += 1000;
+              if (t.corridor && resolvedZone.corridor && t.corridor === resolvedZone.corridor) score += 500;
+              if (subjectMatch) score += 300;
+              if (t.isNinVerified) score += 100;
+              score -= Math.min(200, dist * 10);
+              return { id: t.id, score };
+            })
+            .sort((a, b) => b.score - a.score);
+          candidateTutorIds = scored.slice(0, 12).map((item) => item.id);
+        } catch {
+          candidateTutorIds = [];
+        }
       }
+
+      const safeLandmark = String(maskedLandmark || resolvedZone.landmarks[0] || resolvedZone.name).slice(0, 200);
+      const composedFullAddress = composeStructuredAddress(houseNumber, streetName, address);
 
       const dispatchDoc: InMemoryDispatch = {
         id: requestId,
         parentId: verifiedUser.uid,
         parentName: String(parentName || (verifiedUser.email ? verifiedUser.email.split('@')[0] : 'Verified Parent')),
-        parentPhone: String(parentPhone || '+2348000000000'),
         childId: String(childId || `child_${Date.now()}`),
         childName: String(childName).slice(0, 100),
         classLevel: String(classLevel).slice(0, 50),
         subject: String(subject).slice(0, 100),
         serviceFormat: serviceFormat as LessonMode,
         durationMin: effectiveDuration,
-        zoneTier: zone.zone_tier,
-        zoneId: zone.id,
-        maskedLandmark: String(maskedLandmark || zone.landmarks[0] || zone.name).slice(0, 200),
+        zoneTier: resolvedZone.zone_tier,
+        zoneId: resolvedZone.id,
+        zoneName: resolvedZone.name,
+        corridor: resolvedZone.corridor,
+        maskedLandmark: safeLandmark,
         genderPreference: genderPreference === 'female_only' ? 'female_only' : 'any',
         ninVerifiedOnly: Boolean(ninVerifiedOnly),
         isRebookRegular: Boolean(isRebookRegular),
@@ -340,12 +479,23 @@ Return raw JSON only, without markdown fences.`;
         createdAt: now.toISOString()
       };
 
-      activeDispatches.set(requestId, dispatchDoc);
+      const privateDoc: PrivateDispatchDetails = {
+        parentId: verifiedUser.uid,
+        parentPhone: String(parentPhone || '').trim(),
+        houseNumber: String(houseNumber || '').trim().slice(0, 40),
+        streetName: String(streetName || '').trim().slice(0, 140),
+        exactAddress: composedFullAddress.slice(0, 220),
+        landmark: safeLandmark
+      };
 
-      // Write to Firestore if token present
+      activeDispatches.set(requestId, dispatchDoc);
+      privateDispatchDetails.set(requestId, privateDoc);
+
+      // Write public dispatch summary and isolated private address subdoc to Firestore
       const idToken = extractFirebaseBearerToken(req);
       if (idToken) {
         await fsRestSetDoc('/tutor_dispatch_requests', requestId, dispatchDoc as any, idToken).catch(() => null);
+        await fsRestSetDoc(`/tutor_dispatch_requests/${requestId}/private`, 'details', privateDoc as any, idToken).catch(() => null);
       }
 
       return res.json({
@@ -366,11 +516,11 @@ Return raw JSON only, without markdown fences.`;
   });
 
   // ---------------------------------------------------------------------------
-  // 3. Tutor Accepts Dispatch Broadcast (Atomic Claim)
+  // 3. Tutor Accepts Dispatch Broadcast (Atomic Claim + Private Address Reveal)
   // ---------------------------------------------------------------------------
   app.post('/api/dispatch/accept', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required to accept dispatch.' });
       }
@@ -380,7 +530,15 @@ Return raw JSON only, without markdown fences.`;
         return res.status(400).json({ success: false, error: 'requestId is required.' });
       }
 
-      const dispatch = activeDispatches.get(requestId);
+      const idToken = extractFirebaseBearerToken(req);
+      let dispatch = activeDispatches.get(requestId);
+      if (!dispatch && idToken) {
+        const fsDoc = await fsRestGetDoc<InMemoryDispatch>('/tutor_dispatch_requests', requestId, idToken).catch(() => null);
+        if (fsDoc) {
+          dispatch = fsDoc;
+          activeDispatches.set(requestId, dispatch);
+        }
+      }
       if (!dispatch) {
         return res.status(404).json({ success: false, error: 'Dispatch request not found or expired.' });
       }
@@ -407,6 +565,11 @@ Return raw JSON only, without markdown fences.`;
       const scheduledStart = new Date(now.getTime() + 60 * 60 * 1000); // 1 hour out
       const scheduledEnd = new Date(scheduledStart.getTime() + durationMin * 60 * 1000);
       const autoReleaseAt = new Date(scheduledEnd.getTime() + 24 * 60 * 60 * 1000).toISOString();
+
+      let priv = privateDispatchDetails.get(requestId);
+      if (!priv && idToken) {
+        priv = (await fsRestGetDoc<PrivateDispatchDetails>(`/tutor_dispatch_requests/${requestId}/private`, 'details', idToken).catch(() => null)) || undefined;
+      }
 
       // Create tutor booking object
       const bookingData: Record<string, any> = {
@@ -443,7 +606,6 @@ Return raw JSON only, without markdown fences.`;
         createdAt: now.toISOString()
       };
 
-      const idToken = extractFirebaseBearerToken(req);
       if (idToken) {
         await fsRestSetDoc('/tutorBookings', bookingId, bookingData, idToken).catch(() => null);
         await fsRestSetDoc('/tutor_dispatch_requests', requestId, dispatch as any, idToken).catch(() => null);
@@ -454,8 +616,11 @@ Return raw JSON only, without markdown fences.`;
         bookingId,
         studentName: dispatch.childName,
         parentName: dispatch.parentName,
-        parentPhone: dispatch.parentPhone,
-        landmark: dispatch.maskedLandmark,
+        parentPhone: priv?.parentPhone || '',
+        houseNumber: priv?.houseNumber || '',
+        streetName: priv?.streetName || '',
+        exactAddress: priv?.exactAddress || '',
+        landmark: priv?.landmark || dispatch.maskedLandmark,
         tutorNetNaira: dispatch.tutorNetNaira,
         transportFeeNaira: dispatch.transportFeeNaira,
         homeCheckInPinRequired: true
@@ -471,13 +636,15 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.post('/api/pods/create', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required to create study pod.' });
       }
 
       const {
         zoneId,
+        city,
+        state,
         gradeBand,
         subject,
         hostType = 'TUTOR_HUB',
@@ -492,10 +659,20 @@ Return raw JSON only, without markdown fences.`;
         return res.status(400).json({ success: false, error: 'Missing required study pod parameters.' });
       }
 
-      const zone = getZoneById(zoneId);
-      if (!zone) {
-        return res.status(400).json({ success: false, error: 'Invalid Benin City micro-zone.' });
-      }
+      const normalizedZoneId = normalizeZoneId(zoneId);
+      const beninZone = getZoneById(normalizedZoneId);
+      const classified = classifyNigerianZoneAndTier({ zoneId: normalizedZoneId, city, state });
+      const zone = beninZone
+        ? beninZone
+        : {
+            id: classified.zoneId,
+            name: classified.zoneName,
+            corridor: classified.corridor,
+            zone_tier: classified.zoneTier,
+            lat: classified.lat,
+            lng: classified.lng,
+            landmarks: [classified.zoneName]
+          };
 
       // Disallow online pods for Early Years
       if ((gradeBand === 'KG_P2' || gradeBand === 'NURSERY') && hostType === 'ONLINE_POD') {
@@ -561,7 +738,7 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.post('/api/pods/join', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required to join study pod.' });
       }
@@ -709,7 +886,7 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.post('/api/bookings/verify-checkin', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required.' });
       }
@@ -767,7 +944,7 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.post('/api/bookings/report-issue', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required.' });
       }
@@ -814,7 +991,7 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.post('/api/bookings/cancel', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
       if (!verifiedUser) {
         return res.status(401).json({ success: false, error: 'Authentication required.' });
       }
@@ -932,15 +1109,51 @@ Return raw JSON only, without markdown fences.`;
     }
   });
 
-  app.get('/api/dispatch/active-waves', (_req: Request, res: Response) => {
+  app.get('/api/dispatch/active-waves', async (req: Request, res: Response) => {
     try {
-      const active: InMemoryDispatch[] = [];
       const now = Date.now();
+      const idToken = extractFirebaseBearerToken(req);
+      if (activeDispatches.size === 0 && idToken) {
+        const fsWaves = await fsRestListDocs<InMemoryDispatch>('/tutor_dispatch_requests', idToken, 60).catch(() => []);
+        for (const w of fsWaves) {
+          const { _docId, ...rest } = w as any;
+          const id = rest.id || _docId;
+          if (id) activeDispatches.set(id, { ...rest, id });
+        }
+      }
+
+      const tutorId = String(req.query.tutorId || '').trim();
+      const tutorZoneId = normalizeZoneId(String(req.query.zoneId || ''));
+      const tutorCorridor = String(req.query.corridor || '').trim().toLowerCase();
+      const tutorGender = String(req.query.gender || '').trim().toLowerCase();
+      const tutorIsNinVerified = String(req.query.isNinVerified || '') === 'true';
+      const tutorSubjects = String(req.query.subjects || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+
+      const active: InMemoryDispatch[] = [];
       for (const d of activeDispatches.values()) {
-        if (d.status === 'BROADCASTING' && new Date(d.expiresAt).getTime() > now) {
+        if (d.status !== 'BROADCASTING' || new Date(d.expiresAt).getTime() <= now) continue;
+        if (d.targetTutorId && tutorId && d.targetTutorId !== tutorId) continue;
+        if (d.ninVerifiedOnly && req.query.isNinVerified !== undefined && !tutorIsNinVerified) continue;
+        if (d.genderPreference === 'female_only' && tutorGender && tutorGender !== 'female') continue;
+
+        const matchesCandidate =
+          !tutorId ||
+          d.candidateTutorIds.length === 0 ||
+          d.candidateTutorIds.includes(tutorId) ||
+          (tutorZoneId && normalizeZoneId(d.zoneId) === tutorZoneId) ||
+          (tutorCorridor && String(d.corridor || '').toLowerCase() === tutorCorridor) ||
+          (tutorSubjects.length > 0 &&
+            tutorSubjects.some((ts) => d.subject.toLowerCase().includes(ts) || ts.includes(d.subject.toLowerCase())));
+
+        if (matchesCandidate) {
           active.push(d);
         }
       }
+
+      active.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       return res.json({ success: true, dispatches: active });
     } catch {
       return res.status(500).json({ success: false, error: 'Failed to list active waves.' });
@@ -952,21 +1165,22 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.get('/api/parent/children', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
-      const parentId = verifiedUser ? verifiedUser.uid : String(req.query.parentId || 'parent_demo');
-
+      const verifiedUser = await verifyDispatchActor(req);
+      if (!verifiedUser) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const parentId = verifiedUser.uid;
       let children = parentChildrenStore.get(parentId) || [];
 
-      // Check Firestore parent profile if available
       const idToken = extractFirebaseBearerToken(req);
-      if (idToken && verifiedUser) {
-        const userDoc = await fsRestGetDoc('/users', verifiedUser.uid, idToken);
-        if (userDoc && (userDoc as any).parentData?.children) {
-          const fsChildren = (userDoc as any).parentData.children;
-          if (Array.isArray(fsChildren) && fsChildren.length > 0) {
-            children = fsChildren;
-            parentChildrenStore.set(parentId, fsChildren);
-          }
+      if (idToken) {
+        const userDoc = await fsRestGetDoc('/users', verifiedUser.uid, idToken).catch(() => null);
+        const fsChildren =
+          (userDoc as any)?.parentData?.children ||
+          (userDoc as any)?.parentData?.kgPrimaryChildren;
+        if (Array.isArray(fsChildren) && fsChildren.length > 0) {
+          children = fsChildren;
+          parentChildrenStore.set(parentId, fsChildren);
         }
       }
 
@@ -978,15 +1192,19 @@ Return raw JSON only, without markdown fences.`;
 
   app.post('/api/parent/children', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
-      const parentId = verifiedUser ? verifiedUser.uid : String(req.body.parentId || 'parent_demo');
-      const { name, classLevel, zoneId, focusSubjects = ['Mathematics', 'Phonics'], age, school } = req.body || {};
+      const verifiedUser = await verifyDispatchActor(req);
+      if (!verifiedUser) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const parentId = verifiedUser.uid;
+      const { name, classLevel, zoneId, city, state, focusSubjects = ['Mathematics', 'Phonics'], age, school } = req.body || {};
 
       if (!name || !classLevel || !zoneId) {
         return res.status(400).json({ success: false, error: 'name, classLevel, and zoneId are required.' });
       }
 
-      const zone = getZoneById(zoneId) || getAllBeninZones()[0];
+      const normZoneId = normalizeZoneId(zoneId);
+      const classified = classifyNigerianZoneAndTier({ zoneId: normZoneId, city, state, school });
       const newChild = {
         id: `child_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         parentId,
@@ -995,8 +1213,12 @@ Return raw JSON only, without markdown fences.`;
         age: age ? Number(age) : undefined,
         school: school ? String(school).slice(0, 150) : undefined,
         focusSubjects: Array.isArray(focusSubjects) ? focusSubjects.map(s => String(s).slice(0, 50)) : ['Mathematics', 'Phonics'],
-        zoneTier: zone.zone_tier,
-        zoneId: zone.id,
+        zoneTier: classified.zoneTier,
+        zoneId: classified.zoneId,
+        zoneName: classified.zoneName,
+        corridor: classified.corridor,
+        city: city || classified.city,
+        state: state || classified.state,
         createdAt: new Date().toISOString()
       };
 
@@ -1004,10 +1226,9 @@ Return raw JSON only, without markdown fences.`;
       const updated = [...existing, newChild];
       parentChildrenStore.set(parentId, updated);
 
-      // Sync to Firestore parentData if user is authenticated
       const idToken = extractFirebaseBearerToken(req);
-      if (idToken && verifiedUser) {
-        const userDoc = await fsRestGetDoc('/users', verifiedUser.uid, idToken);
+      if (idToken) {
+        const userDoc = await fsRestGetDoc('/users', verifiedUser.uid, idToken).catch(() => null);
         const existingParentData = (userDoc as any)?.parentData || {};
         await fsRestSetDoc(
           '/users',
@@ -1034,11 +1255,23 @@ Return raw JSON only, without markdown fences.`;
   // ---------------------------------------------------------------------------
   app.get('/api/parent/lms-reports', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
-      const parentId = verifiedUser ? verifiedUser.uid : String(req.query.parentId || 'parent_demo');
+      const verifiedUser = await verifyDispatchActor(req);
+      if (!verifiedUser) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const parentId = verifiedUser.uid;
       const childId = String(req.query.childId || '');
 
       let reports = tutorLessonReportsStore.get(parentId) || [];
+      const idToken = extractFirebaseBearerToken(req);
+      if (reports.length === 0 && idToken) {
+        const fsReports = await fsRestListDocs<Record<string, any>>('/tutorLessonReports', idToken, 80).catch(() => []);
+        const matching = fsReports.filter((r) => r.parentId === parentId);
+        if (matching.length > 0) {
+          reports = matching;
+          tutorLessonReportsStore.set(parentId, matching);
+        }
+      }
       if (childId) {
         reports = reports.filter(r => r.childId === childId);
       }
@@ -1051,12 +1284,16 @@ Return raw JSON only, without markdown fences.`;
 
   app.post('/api/tutors/submit-report', async (req: Request, res: Response) => {
     try {
-      const verifiedUser = await verifyFirebaseBearerToken(req, adminVerifier);
+      const verifiedUser = await verifyDispatchActor(req);
+      if (!verifiedUser) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
       const {
         bookingId,
         childId,
         childName,
         parentId,
+        tutorName,
         topicCovered,
         engagementRating = 5,
         homeworkNote
@@ -1067,7 +1304,7 @@ Return raw JSON only, without markdown fences.`;
       }
 
       const reportId = `report_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const targetParentId = String(parentId || (verifiedUser ? verifiedUser.uid : 'parent_demo'));
+      const targetParentId = String(parentId || verifiedUser.uid);
 
       const reportDoc = {
         id: reportId,
@@ -1075,9 +1312,9 @@ Return raw JSON only, without markdown fences.`;
         childId: String(childId || 'child_default'),
         childName: String(childName || 'Student'),
         parentId: targetParentId,
-        tutorId: verifiedUser ? verifiedUser.uid : 'tutor_benin_verified_1',
-        tutorName: verifiedUser?.email ? verifiedUser.email.split('@')[0] : 'Teacher Blessing',
-        sessionDate: 'Today, Just Now',
+        tutorId: verifiedUser.uid,
+        tutorName: String(tutorName || (verifiedUser.email ? verifiedUser.email.split('@')[0] : 'Verified Tutor')),
+        sessionDate: new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }),
         topicCovered: String(topicCovered).slice(0, 200),
         engagementRating: Math.min(5, Math.max(1, Number(engagementRating) || 5)),
         homeworkNote: homeworkNote ? String(homeworkNote).slice(0, 300) : undefined,
@@ -1088,7 +1325,6 @@ Return raw JSON only, without markdown fences.`;
       const existing = tutorLessonReportsStore.get(targetParentId) || [];
       tutorLessonReportsStore.set(targetParentId, [reportDoc, ...existing]);
 
-      // Sync to Firestore if token present
       const idToken = extractFirebaseBearerToken(req);
       if (idToken) {
         await fsRestSetDoc('/tutorLessonReports', reportId, reportDoc, idToken).catch(() => null);
