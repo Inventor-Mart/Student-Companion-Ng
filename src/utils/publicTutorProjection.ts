@@ -36,6 +36,7 @@ export interface PublicTutorListing {
   supportsKGPrimary?: boolean;
   foundationResetApproved?: boolean;
   foundationSubjects?: ('reading' | 'maths')[];
+  foundationLevels?: ('nursery_primary' | 'jss' | 'ss')[];
   status: 'active' | 'hidden';
   updatedAt: string;
 }
@@ -217,6 +218,15 @@ export function buildPublicTutorListing(
       listing.foundationSubjects = Array.from(new Set(validSubj));
     }
   }
+  if (Array.isArray(td?.foundationLevels)) {
+    const validLevels = td.foundationLevels.filter(
+      (l: any): l is 'nursery_primary' | 'jss' | 'ss' =>
+        l === 'nursery_primary' || l === 'jss' || l === 'ss'
+    );
+    if (validLevels.length > 0) {
+      listing.foundationLevels = Array.from(new Set(validLevels)).slice(0, 3);
+    }
+  }
 
   return listing;
 }
@@ -263,6 +273,12 @@ export function publicListingToTutor(raw: Partial<PublicTutorListing> & { id: st
     foundationResetApproved: Boolean(raw.foundationResetApproved),
     foundationSubjects: Array.isArray(raw.foundationSubjects)
       ? raw.foundationSubjects.filter((s): s is 'reading' | 'maths' => s === 'reading' || s === 'maths')
+      : [],
+    foundationLevels: Array.isArray(raw.foundationLevels)
+      ? raw.foundationLevels.filter(
+          (l): l is 'nursery_primary' | 'jss' | 'ss' =>
+            l === 'nursery_primary' || l === 'jss' || l === 'ss'
+        )
       : [],
   };
 }

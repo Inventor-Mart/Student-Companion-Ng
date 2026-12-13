@@ -60,7 +60,7 @@ export const ShareProgressModal: React.FC = () => {
         title: activeSharePayload?.title || 'Invite Friends to Student Companion',
         headline: 'Join Student Companion — Learn, Catch Up & Shine!',
         subtitle:
-          'NERDC Lesson Notes, Foundation Reset catch-up milestones in Reading & Maths, CBT practice & vetted Catch-Up Mentors.',
+          'NERDC Lesson Notes, Foundation Reset catch-up milestones in Reading & Maths, CBT practice & vetted Catch-Up Coaches.',
         highlightStat: '7-Day Free Preview · Primary to SS 3',
         customMessage: customNote.trim() || undefined,
         sourceContext: activeSharePayload?.sourceContext || 'share_modal_app'

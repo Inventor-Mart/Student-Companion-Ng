@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
+  FoundationCoachCategory,
   FoundationDiagnosticMode,
   FoundationLevel,
   FoundationMilestone,
@@ -65,10 +66,17 @@ import { normalizeZoneId } from '../../utils/zonePricing';
 
 type FoundationViewTab = 'overview' | 'diagnostic' | 'milestones' | 'lessons' | 'mentors';
 
+const COACH_CATEGORY_LABELS: Record<FoundationCoachCategory, string> = {
+  nursery_primary: 'Nursery / Primary',
+  jss: 'JSS',
+  ss: 'SS'
+};
+
 interface FoundationResetWorkspaceProps {
   defaultClassLevel?: string;
   defaultLearnerName?: string;
   initialSubTab?: FoundationViewTab;
+  launchPerspective?: 'student' | 'parent';
   onBack?: () => void;
   showGuestBanner?: boolean;
   sourceContext?: string;
@@ -84,6 +92,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
   defaultClassLevel,
   defaultLearnerName,
   initialSubTab,
+  launchPerspective,
   onBack,
   showGuestBanner = false,
   sourceContext = 'foundation_reset_workspace'
@@ -145,8 +154,9 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [practiceSelections, setPracticeSelections] = useState<Record<string, number>>({});
 
-  // Catch-Up Mentors Filter & Pilot Booking Drawer State
+  // Catch-Up Coaches Filter & Pilot Booking Drawer State
   const [mentorTrackFilter, setMentorTrackFilter] = useState<'all' | FoundationSubject>('all');
+  const [coachLevelFilter, setCoachLevelFilter] = useState<'all' | FoundationCoachCategory>('all');
   const [mentorSearch, setMentorSearch] = useState<string>('');
   const [bookingTutor, setBookingTutor] = useState<Tutor | null>(null);
   const [pilotMode, setPilotMode] = useState<'online' | 'offline'>(
@@ -199,7 +209,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
     setSubTab('diagnostic');
   };
 
-  // Option B: Assign starting plan & let Catch-Up Mentor run baseline check in Session 1
+  // Option B: Assign starting plan & let Catch-Up Coach run baseline check in Session 1
   const chooseCheckDuringSessionOne = async () => {
     playSound.levelUp();
     triggerHaptic('medium');
@@ -232,7 +242,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
     });
 
     setDiagnosticSavedBanner(
-      `Ready! Your Catch-Up Mentor will do the quick starting check with ${cleanName} in Session 1.`
+      `Ready! Your Catch-Up Coach will do the quick starting check with ${cleanName} in Session 1.`
     );
     setSubTab('milestones');
   };
@@ -366,7 +376,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
     });
   }, [lessonTrackFilter, displayPlan.selectedTrack]);
 
-  // Approved Catch-Up Mentors ONLY (strictly curated by Super Admin)
+  // Approved Catch-Up Coaches ONLY (strictly curated by Super Admin)
   const userZoneId = normalizeZoneId(
     currentUserProfile?.parentData?.zoneId || currentUserProfile?.studentData?.zoneId || student?.zoneId
   );
@@ -385,6 +395,13 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
           ? t.foundationSubjects
           : ['reading', 'maths'];
       if (mentorTrackFilter !== 'all' && !tutorSubjects.includes(mentorTrackFilter)) return false;
+
+      const tutorLevels: FoundationCoachCategory[] =
+        Array.isArray(t.foundationLevels) && t.foundationLevels.length > 0
+          ? t.foundationLevels
+          : ['nursery_primary', 'jss', 'ss'];
+      if (coachLevelFilter !== 'all' && !tutorLevels.includes(coachLevelFilter)) return false;
+
       if (queryLower) {
         const hay = `${t.name} ${t.location} ${t.state} ${t.zoneName || ''} ${t.subjects.join(' ')}`.toLowerCase();
         if (!hay.includes(queryLower)) return false;
@@ -400,7 +417,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
       if (a.isNinVerified !== b.isNinVerified) return a.isNinVerified ? -1 : 1;
       return (b.rating || 5) - (a.rating || 5);
     });
-  }, [registeredTutors, mentorTrackFilter, mentorSearch, userZoneId]);
+  }, [registeredTutors, mentorTrackFilter, coachLevelFilter, mentorSearch, userZoneId]);
 
   const activeQuote = useMemo(
     () =>
@@ -658,7 +675,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
             </h2>
             <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
               Missed a few school basics? Take a 2-minute starting check, follow short milestones, practice simple
-              back-step rules, and book a vetted <strong className="text-[#B8F950]">Catch-Up Mentor</strong> online or
+              back-step rules, and book a vetted <strong className="text-[#B8F950]">Catch-Up Coach</strong> online or
               nearby—without any termly access fee.
             </p>
           </div>
@@ -684,7 +701,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     : 'Foundation Reset (Catch-Up) on Student Companion',
                   subtitle: activeFoundationPlan
                     ? `${displayPlan.schoolClass} • ${completedCount}/${totalMilestones} catch-up milestones completed`
-                    : 'Quick gap checks, step-by-step lessons & Catch-Up Mentors for Primary, JSS 1–3 & SS 1',
+                    : 'Quick gap checks, step-by-step lessons & Catch-Up Coaches for Primary, JSS 1–3 & SS 1',
                   highlightStat: activeFoundationPlan
                     ? `${displayPlan.readingLevel || ''} ${displayPlan.mathsLevel || ''}`.trim() || 'Catch-Up Active'
                     : 'No Termly Fee Pilot'
@@ -717,7 +734,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
               { id: 'diagnostic', label: '2. Quick Gap Check', icon: Target },
               { id: 'milestones', label: '3. Milestones & Wins', icon: Award },
               { id: 'lessons', label: '4. Skill Cards & Guide', icon: BookOpen },
-              { id: 'mentors', label: '5. Catch-Up Mentors', icon: Users }
+              { id: 'mentors', label: '5. Catch-Up Coaches', icon: Users }
             ] as Array<{ id: FoundationViewTab; label: string; icon: React.ComponentType<any> }>
           ).map((tabItem, idx) => {
             const Icon = tabItem.icon;
@@ -766,7 +783,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
               playSound.tileTap();
               openSaveProgressModal(
                 'Save your Foundation Reset level and weekly milestones using your Phone + 4-digit PIN.',
-                'parent'
+                launchPerspective || (currentUserProfile?.role === 'parent' ? 'parent' : 'student')
               );
             }}
             className="rounded-xl bg-[#84E000] hover:brightness-110 px-4 py-2 text-xs font-black text-slate-950 shadow-md transition whitespace-nowrap shrink-0 cursor-pointer"
@@ -813,7 +830,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                 {
                   step: 'Step 1',
                   title: 'Quick Starting Check',
-                  body: 'Takes 2–3 minutes now (or your Catch-Up Mentor does it gently in Session 1) to find Level 1, 2, or 3.',
+                  body: 'Takes 2–3 minutes now (or your Catch-Up Coach does it gently in Session 1) to find Level 1, 2, or 3.',
                   color: 'from-[#FF5B00]/25 to-amber-500/10 border-orange-500/40',
                   iconBg: 'bg-[#FF5B00] text-white',
                   icon: Target
@@ -836,8 +853,8 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                 },
                 {
                   step: 'Step 4',
-                  title: 'Online or Nearby Mentors',
-                  body: 'Book 30-min, 1-hr, or 1-wk pilot support directly with curated Catch-Up Mentors. No termly access fee.',
+                  title: 'Online or Nearby Coaches',
+                  body: 'Book 30-min, 1-hr, or 1-wk pilot support directly with curated Catch-Up Coaches. No termly access fee.',
                   color: 'from-violet-500/20 to-fuchsia-500/10 border-violet-400/40',
                   iconBg: 'bg-violet-500 text-white',
                   icon: Users
@@ -986,7 +1003,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                   className="inline-flex items-center gap-2 rounded-2xl border border-[#84E000]/50 bg-[#84E000]/15 hover:bg-[#84E000]/25 px-4 py-3 text-xs sm:text-sm font-black text-[#C7FB76] transition cursor-pointer"
                 >
                   <Calendar className="w-4 h-4" />
-                  Check During First Mentor Session Instead
+                  Check During First Coach Session Instead
                 </motion.button>
 
                 <button
@@ -994,7 +1011,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                   className="inline-flex items-center gap-2 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-4 py-3 text-xs sm:text-sm font-black text-cyan-200 transition cursor-pointer"
                 >
                   <Users className="w-4 h-4" />
-                  Browse Catch-Up Mentors
+                  Browse Catch-Up Coaches
                 </button>
               </div>
             </div>
@@ -1179,7 +1196,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
                   {displayPlan.diagnosticMode === 'during_first_session'
-                    ? 'Mentor checks baseline during Session 1'
+                    ? 'Coach checks baseline during Session 1'
                     : 'Started via Quick Gap Check'}
                 </p>
               </div>
@@ -1241,7 +1258,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF5B00] to-amber-500 px-3.5 py-1.5 text-xs font-black text-white shadow cursor-pointer"
                   >
                     <Users className="w-3.5 h-3.5" />
-                    Pick a Catch-Up Mentor
+                    Pick a Catch-Up Coach
                   </button>
                 </div>
               </div>
@@ -1336,12 +1353,12 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
 
               {relevantCheckIns.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-white/15 bg-[#081020]/70 p-4 text-xs text-slate-300">
-                  No mentor check-ins logged yet. Book a 30-min, 1-hr, or 1-wk session with a{' '}
+                  No coach check-ins logged yet. Book a 30-min, 1-hr, or 1-wk session with a{' '}
                   <button
                     onClick={() => switchSubTab('mentors', 4)}
                     className="font-black text-[#B8F950] underline cursor-pointer"
                   >
-                    Catch-Up Mentor
+                    Catch-Up Coach
                   </button>{' '}
                   to track every weekly win here.
                 </div>
@@ -1354,7 +1371,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-black text-[#B8F950]">
-                          Mentor: {ci.tutorName}
+                          Coach: {ci.tutorName}
                           {ci.milestoneTitle ? ` • ${ci.milestoneTitle}` : ''}
                         </span>
                         <span className="text-[11px] text-slate-400">
@@ -1588,9 +1605,9 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                   <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[11px] font-black text-cyan-200 mb-1">
                     Curated Pilot Educators • Zero ₦7,000 Termly Fee
                   </span>
-                  <h3 className="text-xl font-black text-white">Catch-Up Mentors</h3>
+                  <h3 className="text-xl font-black text-white">Catch-Up Coaches</h3>
                   <p className="text-xs text-slate-300">
-                    Hand-picked tutors approved by Student Companion for patient Primary, JSS 1–3, and SS 1 catch-up in
+                    Hand-picked coaches approved by Student Companion for patient Nursery/Primary, JSS, and SS catch-up in
                     Reading or Basic Maths. Book 30-min, 1-hr, or 1-wk sessions directly.
                   </p>
                 </div>
@@ -1598,7 +1615,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      { id: 'all', label: 'All Mentors' },
+                      { id: 'all', label: 'All Coaches' },
                       { id: 'reading', label: 'Reading & Literacy' },
                       { id: 'maths', label: 'Basic Maths' }
                     ] as const
@@ -1621,11 +1638,42 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                 </div>
               </div>
 
+              {/* Category Level Filter Bar: Nursery/Primary, JSS, SS */}
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 mr-1">
+                  School Level:
+                </span>
+                {(
+                  [
+                    { id: 'all', label: 'All Levels' },
+                    { id: 'nursery_primary', label: 'Nursery / Primary' },
+                    { id: 'jss', label: 'JSS (1–3)' },
+                    { id: 'ss', label: 'SS (1–3)' }
+                  ] as const
+                ).map((lvl, idx) => (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => {
+                      playSound.tilePop(idx + 1);
+                      setCoachLevelFilter(lvl.id);
+                    }}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-black transition cursor-pointer ${
+                      coachLevelFilter === lvl.id
+                        ? 'bg-[#84E000] text-slate-950 shadow'
+                        : 'bg-[#081020] border border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {lvl.label}
+                  </button>
+                ))}
+              </div>
+
               <input
                 type="text"
                 value={mentorSearch}
                 onChange={(e) => setMentorSearch(e.target.value)}
-                placeholder="Search Catch-Up Mentor by name, area, or subject..."
+                placeholder="Search Catch-Up Coach by name, area, or subject..."
                 className="w-full rounded-xl border border-white/15 bg-[#081020] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
               />
             </div>
@@ -1634,19 +1682,31 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
               <div className="rounded-3xl border border-dashed border-amber-400/40 bg-[#0E1A33]/90 p-6 text-center space-y-3">
                 <Users className="w-10 h-10 text-amber-300 mx-auto" />
                 <h4 className="text-base font-black text-white">
-                  Catch-Up Mentors Are Being Matched for Your Track
+                  Catch-Up Coaches Are Being Matched for Your Selection
                 </h4>
                 <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-                  Our team carefully enables vetted Reading & Basic Maths mentors for this pilot. Message us on WhatsApp
-                  (+234 814 629 2289) or drop a quick request so we connect a Catch-Up Mentor near you right away!
+                  Our team carefully enables vetted Reading & Basic Maths coaches for each school stage. Message us on
+                  WhatsApp (+234 814 629 2289) or drop a quick request so we connect a Catch-Up Coach right away!
                 </p>
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  {coachLevelFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound.tileTap();
+                        setCoachLevelFilter('all');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 px-4 py-2 text-xs font-black text-white cursor-pointer"
+                    >
+                      Show All Levels
+                    </button>
+                  )}
                   <button
-                    onClick={() => openContactFeedbackModal('catch_up_mentors_match_request')}
+                    onClick={() => openContactFeedbackModal('catch_up_coaches_match_request')}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF5B00] to-amber-500 px-4 py-2 text-xs font-black text-white shadow cursor-pointer"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    Request a Catch-Up Mentor
+                    Request a Catch-Up Coach
                   </button>
                 </div>
               </div>
@@ -1657,6 +1717,10 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     Array.isArray(mentor.foundationSubjects) && mentor.foundationSubjects.length > 0
                       ? mentor.foundationSubjects
                       : ['reading', 'maths'];
+                  const approvedLevels: FoundationCoachCategory[] =
+                    Array.isArray(mentor.foundationLevels) && mentor.foundationLevels.length > 0
+                      ? mentor.foundationLevels
+                      : ['nursery_primary', 'jss', 'ss'];
                   const quote1Hr = calculateFoundationPilotQuote({
                     duration: '1_hr',
                     mode: 'online',
@@ -1683,7 +1747,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                             <div className="flex items-center gap-1.5">
                               <h4 className="text-sm font-black text-white truncate">{mentor.name}</h4>
                               {mentor.isNinVerified && (
-                                <span title="NIN Verified Mentor" className="inline-flex shrink-0">
+                                <span title="NIN Verified Coach" className="inline-flex shrink-0">
                                   <ShieldCheck className="w-4 h-4 text-[#84E000]" />
                                 </span>
                               )}
@@ -1707,6 +1771,14 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                               Basic Maths
                             </span>
                           )}
+                          {approvedLevels.map((lvl) => (
+                            <span
+                              key={lvl}
+                              className="rounded-lg bg-white/10 border border-white/15 px-2 py-0.5 text-[10px] font-bold text-slate-200"
+                            >
+                              {COACH_CATEGORY_LABELS[lvl]}
+                            </span>
+                          ))}
                         </div>
 
                         <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">{mentor.bio}</p>
@@ -1749,7 +1821,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-black uppercase tracking-wider text-[#B8F950]">
-                  Catch-Up Mentor Direct Pilot Booking
+                  Catch-Up Coach Direct Pilot Booking
                 </p>
                 <h3 className="text-lg font-black text-white">Book {bookingTutor.name}</h3>
                 <p className="text-xs text-slate-300">
@@ -1896,7 +1968,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                   </div>
                   {activeQuote.transportNaira > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-300">Local Mentor Transport Band</span>
+                      <span className="text-slate-300">Local Coach Transport Band</span>
                       <span className="font-bold text-white tabular-nums">
                         ₦{activeQuote.transportNaira.toLocaleString()}
                       </span>

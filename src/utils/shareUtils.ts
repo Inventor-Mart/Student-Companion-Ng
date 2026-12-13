@@ -23,7 +23,7 @@ export function buildAppInviteShareText(appUrl: string = getAppShareUrl()): stri
     '',
     '- New Foundation Reset (Catch-Up) in Reading & Basic Maths with clear weekly milestones',
     '- Free 7-day starter preview with NERDC lesson notes & quizzes',
-    '- Vetted Catch-Up Mentors & local tutors online or nearby',
+    '- Vetted Catch-Up Coaches & local tutors online or nearby',
     '',
     `Tap here to join Student Companion: ${appUrl}`
   ].join('\n');

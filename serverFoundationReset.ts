@@ -18,6 +18,7 @@ import { buildPublicTutorListing } from './src/utils/publicTutorProjection';
 import type {
   FeedbackCategory,
   FoundationCheckIn,
+  FoundationCoachCategory,
   FoundationLevel,
   FoundationMilestone,
   FoundationResetPlan,
@@ -329,7 +330,7 @@ export function registerFoundationResetRoutes(app: Express, deps: FoundationRese
         parentId: body.parentId ? cleanId(body.parentId, 'par') : undefined,
         learnerName: cleanStr(body.learnerName || 'Learner', 100),
         tutorId: actor.uid,
-        tutorName: cleanStr(body.tutorName || actor.email?.split('@')[0] || 'Catch-Up Mentor', 120),
+        tutorName: cleanStr(body.tutorName || actor.email?.split('@')[0] || 'Catch-Up Coach', 120),
         ...(body.bookingId ? { bookingId: cleanStr(body.bookingId, 128) } : {}),
         ...(body.milestoneId ? { milestoneId: cleanStr(body.milestoneId, 128) } : {}),
         ...(body.milestoneTitle ? { milestoneTitle: cleanStr(body.milestoneTitle, 160) } : {}),
@@ -410,7 +411,7 @@ export function registerFoundationResetRoutes(app: Express, deps: FoundationRese
     if (!authCheck.ok) {
       return res.status(403).json({
         success: false,
-        error: authCheck.error || 'Only Super Admins can curate Catch-Up Mentors for Foundation Reset.',
+        error: authCheck.error || 'Only Super Admins can curate Catch-Up Coaches for Foundation Reset.',
       });
     }
 
@@ -429,6 +430,18 @@ export function registerFoundationResetRoutes(app: Express, deps: FoundationRese
     const finalSubjects: FoundationSubject[] =
       approved && foundationSubjects.length === 0 ? ['reading', 'maths'] : foundationSubjects;
 
+    const rawLevels = Array.isArray(req.body?.foundationLevels) ? req.body.foundationLevels : [];
+    const foundationLevels: FoundationCoachCategory[] = Array.from(
+      new Set<FoundationCoachCategory>(
+        rawLevels.filter(
+          (l: unknown): l is FoundationCoachCategory =>
+            l === 'nursery_primary' || l === 'jss' || l === 'ss'
+        )
+      )
+    ).slice(0, 3);
+    const finalLevels: FoundationCoachCategory[] =
+      approved && foundationLevels.length === 0 ? ['nursery_primary', 'jss', 'ss'] : foundationLevels;
+
     const fallbackProfile = req.body?.fallbackProfile;
     const updatedUser = applyAdminUpdateToServerUser(
       tutorId,
@@ -436,6 +449,7 @@ export function registerFoundationResetRoutes(app: Express, deps: FoundationRese
         tutorData: {
           foundationResetApproved: approved,
           foundationSubjects: finalSubjects,
+          foundationLevels: finalLevels,
         },
       } as any,
       fallbackProfile
@@ -457,6 +471,7 @@ export function registerFoundationResetRoutes(app: Express, deps: FoundationRese
             ...(fallbackProfile?.tutorData || {}),
             foundationResetApproved: approved,
             foundationSubjects: finalSubjects,
+            foundationLevels: finalLevels,
           },
         })
       : null;
@@ -470,6 +485,7 @@ export function registerFoundationResetRoutes(app: Express, deps: FoundationRese
       tutorId,
       foundationResetApproved: approved,
       foundationSubjects: finalSubjects,
+      foundationLevels: finalLevels,
       user: updatedUser,
       listing: publicListing,
     });

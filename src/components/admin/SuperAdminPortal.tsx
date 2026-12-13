@@ -12,7 +12,8 @@ import {
   NigerianHighestEducation,
   AspirantReferralReward,
   ForumReport,
-  FoundationSubject
+  FoundationSubject,
+  FoundationCoachCategory
 } from '../../types';
 import { PersonaAvatar } from '../common/PersonaAvatar';
 import { SubjectMultiSelector } from '../common/SubjectMultiSelector';
@@ -91,7 +92,8 @@ import {
   Target,
   Inbox,
   MessageCircle,
-  Share2
+  Share2,
+  Key
 } from 'lucide-react';
 import { SchoolAdminPortal } from './SchoolAdminPortal';
 import { OTACompetitionManager } from './OTACompetitionManager';
@@ -103,6 +105,7 @@ import { NairaText, NairaSign } from '../../utils/currency';
 import { getSecurityHeaders } from '../../utils/securityGuard';
 import { buildSupportWhatsAppUrl, SUPPORT_WHATSAPP_NUMBER } from '../../utils/shareUtils';
 import { playSound } from '../../utils/audioSynthesis';
+import { fetchLivePaystackConfig, clearPaystackConfigCache } from '../../utils/paystackConfig';
 import {
   getStoredForumReports,
   saveStoredForumReports,
@@ -161,6 +164,11 @@ export const SuperAdminPortal: React.FC = () => {
   const [curationSearch, setCurationSearch] = useState<string>('');
   const [curationSavingId, setCurationSavingId] = useState<string | null>(null);
   const [curationNotice, setCurationNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isPaystackKeysModalOpen, setIsPaystackKeysModalOpen] = useState<boolean>(false);
+  const [inputPaystackPubKey, setInputPaystackPubKey] = useState<string>('');
+  const [inputPaystackSecKey, setInputPaystackSecKey] = useState<string>('');
+  const [paystackKeySaveMsg, setPaystackKeySaveMsg] = useState<string>('');
+  const [isSavingPaystackKeys, setIsSavingPaystackKeys] = useState<boolean>(false);
   const [feedbackFilterStatus, setFeedbackFilterStatus] = useState<'all' | 'open' | 'reviewed'>('all');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'locked' | 'suspended' | 'deleted' | 'wallet_frozen' | 'conflicts'>('all');
@@ -188,6 +196,7 @@ export const SuperAdminPortal: React.FC = () => {
   useBackHandler(Boolean(selectedUserForEdit), () => setSelectedUserForEdit(null), 'superadmin-edit-user');
   useBackHandler(Boolean(deleteModalTarget), () => setDeleteModalTarget(null), 'superadmin-delete-user');
   useBackHandler(Boolean(conflictModalUser), () => setConflictModalUser(null), 'superadmin-resolve-conflict');
+  useBackHandler(isPaystackKeysModalOpen, () => setIsPaystackKeysModalOpen(false), 'superadmin-paystack-keys-modal');
 
   // Aspirant Referral Rewards Queue State
   const [aspirantRewardsList, setAspirantRewardsList] = useState<AspirantReferralReward[]>([]);
@@ -1960,6 +1969,13 @@ export const SuperAdminPortal: React.FC = () => {
   }
 
   if (portalView === 'foundation_reset_curation') {
+    const ALL_COACH_LEVELS: FoundationCoachCategory[] = ['nursery_primary', 'jss', 'ss'];
+    const COACH_LEVEL_LABELS: Record<FoundationCoachCategory, string> = {
+      nursery_primary: 'Nursery / Primary',
+      jss: 'JSS (1–3)',
+      ss: 'SS (1–3)'
+    };
+
     const tutorCandidatesMap = new Map<
       string,
       {
@@ -1972,6 +1988,7 @@ export const SuperAdminPortal: React.FC = () => {
         locationText: string;
         foundationResetApproved: boolean;
         foundationSubjects: FoundationSubject[];
+        foundationLevels: FoundationCoachCategory[];
       }
     >();
 
@@ -1993,7 +2010,8 @@ export const SuperAdminPortal: React.FC = () => {
         subjectsText: subjList.join(', '),
         locationText: [td?.zoneName || td?.city, td?.state].filter(Boolean).join(', ') || 'Location pending',
         foundationResetApproved: Boolean(td?.foundationResetApproved),
-        foundationSubjects: Array.isArray(td?.foundationSubjects) ? td.foundationSubjects : []
+        foundationSubjects: Array.isArray(td?.foundationSubjects) ? td.foundationSubjects : [],
+        foundationLevels: Array.isArray(td?.foundationLevels) ? td.foundationLevels : []
       });
     }
 
@@ -2010,6 +2028,12 @@ export const SuperAdminPortal: React.FC = () => {
               ? existing.foundationSubjects
               : Array.isArray(t.foundationSubjects)
                 ? t.foundationSubjects
+                : [],
+          foundationLevels:
+            existing.foundationLevels.length > 0
+              ? existing.foundationLevels
+              : Array.isArray(t.foundationLevels)
+                ? t.foundationLevels
                 : []
         });
       } else {
@@ -2021,7 +2045,8 @@ export const SuperAdminPortal: React.FC = () => {
           subjectsText: (t.subjects || []).join(', ') || 'General Tutoring',
           locationText: [t.zoneName || t.location, t.state].filter(Boolean).join(', ') || 'Nigeria',
           foundationResetApproved: Boolean(t.foundationResetApproved),
-          foundationSubjects: Array.isArray(t.foundationSubjects) ? t.foundationSubjects : []
+          foundationSubjects: Array.isArray(t.foundationSubjects) ? t.foundationSubjects : [],
+          foundationLevels: Array.isArray(t.foundationLevels) ? t.foundationLevels : []
         });
       }
     }
@@ -2043,32 +2068,41 @@ export const SuperAdminPortal: React.FC = () => {
       tutorId: string,
       tutorName: string,
       nextApproved: boolean,
-      nextSubjects: FoundationSubject[]
+      nextSubjects: FoundationSubject[],
+      nextLevels: FoundationCoachCategory[]
     ) => {
       playSound.tileTap();
       setCurationSavingId(tutorId);
       setCurationNotice(null);
       try {
+        const sanitizedLevels: FoundationCoachCategory[] =
+          nextApproved && nextLevels.length === 0 ? [...ALL_COACH_LEVELS] : nextLevels;
         const res = await updateTutorFoundationCuration({
           tutorId,
           foundationResetApproved: nextApproved,
-          foundationSubjects: nextSubjects
+          foundationSubjects: nextSubjects,
+          foundationLevels: sanitizedLevels
         });
         if (res.success) {
           playSound.correct();
+          const subjLabel = nextSubjects
+            .map(s => (s === 'reading' ? 'Reading & Literacy' : 'Basic Maths'))
+            .join(' & ');
+          const levelLabel =
+            sanitizedLevels.length === ALL_COACH_LEVELS.length
+              ? 'All Levels'
+              : sanitizedLevels.map(lvl => COACH_LEVEL_LABELS[lvl]).join(', ');
           setCurationNotice({
             type: 'success',
             text: nextApproved
-              ? `${tutorName} is now visible in Catch-Up Mentors (${nextSubjects
-                  .map(s => (s === 'reading' ? 'Reading & Literacy' : 'Basic Maths'))
-                  .join(' & ')}).`
-              : `${tutorName} was removed from Foundation Reset Catch-Up Mentors.`
+              ? `${tutorName} is now visible in Catch-Up Coaches (${subjLabel} · ${levelLabel}).`
+              : `${tutorName} was removed from Foundation Reset Catch-Up Coaches.`
           });
         } else {
           playSound.buzz();
           setCurationNotice({
             type: 'error',
-            text: res.error || 'Could not update Catch-Up Mentor settings.'
+            text: res.error || 'Could not update Catch-Up Coach settings.'
           });
         }
       } finally {
@@ -2083,14 +2117,14 @@ export const SuperAdminPortal: React.FC = () => {
             <div className="flex items-center gap-2 flex-wrap">
               <Target className="w-5 h-5 text-[#FF5B00]" />
               <span className="font-black text-white text-sm sm:text-base">
-                Catch-Up Mentors Curation (Foundation Reset Pilot)
+                Catch-Up Coaches Curation (Foundation Reset Pilot)
               </span>
               <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#84E000] text-slate-950">
                 {approvedCount} Approved
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-1">
-              Only tutors toggled ON below appear on the Catch-Up Mentors page for parents and learners. Choose Reading &amp; Literacy, Basic Maths / Numeracy, or both.
+              Only coaches toggled ON below appear on the Catch-Up Coaches page for parents and learners. Choose Reading &amp; Literacy, Basic Maths / Numeracy, or both, plus Nursery/Primary, JSS, SS, or All levels.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2152,6 +2186,13 @@ export const SuperAdminPortal: React.FC = () => {
               const isApproved = tutor.foundationResetApproved;
               const hasReading = tutor.foundationSubjects.includes('reading');
               const hasMaths = tutor.foundationSubjects.includes('maths');
+              const activeLevels: FoundationCoachCategory[] =
+                tutor.foundationLevels.length > 0
+                  ? tutor.foundationLevels
+                  : isApproved
+                    ? [...ALL_COACH_LEVELS]
+                    : [];
+              const isAllLevels = ALL_COACH_LEVELS.every(lvl => activeLevels.includes(lvl));
               const isSaving = curationSavingId === tutor.id;
 
               const toggleSubject = (subject: FoundationSubject) => {
@@ -2159,102 +2200,172 @@ export const SuperAdminPortal: React.FC = () => {
                 const nextSubjects = currentlyHas
                   ? tutor.foundationSubjects.filter(s => s !== subject)
                   : [...tutor.foundationSubjects, subject];
+                const nextLevels =
+                  activeLevels.length > 0 ? activeLevels : [...ALL_COACH_LEVELS];
                 if (nextSubjects.length === 0) {
-                  void handleToggleCuration(tutor.id, tutor.name, false, []);
+                  void handleToggleCuration(tutor.id, tutor.name, false, [], nextLevels);
                 } else {
-                  void handleToggleCuration(tutor.id, tutor.name, true, nextSubjects);
+                  void handleToggleCuration(tutor.id, tutor.name, true, nextSubjects, nextLevels);
                 }
+              };
+
+              const toggleCategory = (lvl: FoundationCoachCategory) => {
+                const currentlyHas = activeLevels.includes(lvl);
+                const nextLevels = currentlyHas
+                  ? activeLevels.filter(c => c !== lvl)
+                  : [...activeLevels, lvl];
+                const finalLevels =
+                  nextLevels.length > 0 ? nextLevels : [lvl];
+                const nextSubjects: FoundationSubject[] =
+                  tutor.foundationSubjects.length > 0
+                    ? tutor.foundationSubjects
+                    : ['reading', 'maths'];
+                void handleToggleCuration(tutor.id, tutor.name, true, nextSubjects, finalLevels);
+              };
+
+              const enableAllCategories = () => {
+                const nextSubjects: FoundationSubject[] =
+                  tutor.foundationSubjects.length > 0
+                    ? tutor.foundationSubjects
+                    : ['reading', 'maths'];
+                void handleToggleCuration(tutor.id, tutor.name, true, nextSubjects, [...ALL_COACH_LEVELS]);
               };
 
               return (
                 <div
                   key={tutor.id}
-                  className={`rounded-2xl p-4 border-2 transition-all flex flex-col md:flex-row md:items-center justify-between gap-3.5 ${
+                  className={`rounded-2xl p-4 border-2 transition-all flex flex-col gap-3 ${
                     isApproved
                       ? 'bg-[#10221C] border-[#84E000]/70 shadow-lg'
                       : 'bg-slate-900/90 border-slate-800'
                   }`}
                 >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <PersonaAvatar
-                      name={tutor.name}
-                      src={tutor.avatarUrl}
-                      className="w-11 h-11 rounded-2xl shrink-0"
-                    />
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-black text-white">{tutor.name}</span>
-                        {tutor.isNinVerified && (
-                          <span className="text-[10px] font-black text-[#84E000] bg-[#84E000]/15 border border-[#84E000]/40 px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
-                            <ShieldCheck className="w-3 h-3" />
-                            NIN Verified
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <PersonaAvatar
+                        name={tutor.name}
+                        src={tutor.avatarUrl}
+                        className="w-11 h-11 rounded-2xl shrink-0"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-black text-white">{tutor.name}</span>
+                          {tutor.isNinVerified && (
+                            <span className="text-[10px] font-black text-[#84E000] bg-[#84E000]/15 border border-[#84E000]/40 px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3" />
+                              NIN Verified
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
+                              isApproved
+                                ? 'bg-[#84E000] text-slate-950'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {isApproved ? 'Visible in Catch-Up Coaches' : 'Hidden from Catch-Up'}
                           </span>
-                        )}
-                        <span
-                          className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
-                            isApproved
-                              ? 'bg-[#84E000] text-slate-950'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
-                          {isApproved ? 'Visible in Catch-Up Mentors' : 'Hidden from Catch-Up'}
-                        </span>
+                        </div>
+                        <p className="text-xs text-slate-300 truncate">{tutor.subjectsText}</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {tutor.locationText}
+                          {tutor.email ? ` · ${tutor.email}` : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-300 truncate">{tutor.subjectsText}</p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {tutor.locationText}
-                        {tutor.email ? ` · ${tutor.email}` : ''}
-                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => toggleSubject('reading')}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
+                          isApproved && hasReading
+                            ? 'bg-[#FF5B00] border-[#FF5B00] text-white shadow-md'
+                            : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-[#FF5B00]/60'
+                        }`}
+                      >
+                        {isApproved && hasReading ? '✓ Reading & Literacy' : '+ Reading & Literacy'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => toggleSubject('maths')}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
+                          isApproved && hasMaths
+                            ? 'bg-[#84E000] border-[#84E000] text-slate-950 shadow-md'
+                            : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-[#84E000]/60'
+                        }`}
+                      >
+                        {isApproved && hasMaths ? '✓ Basic Maths' : '+ Basic Maths'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => {
+                          const nextApproved = !isApproved;
+                          const nextSubjects: FoundationSubject[] = nextApproved
+                            ? tutor.foundationSubjects.length > 0
+                              ? tutor.foundationSubjects
+                              : ['reading', 'maths']
+                            : tutor.foundationSubjects;
+                          const nextLevels: FoundationCoachCategory[] = nextApproved
+                            ? activeLevels.length > 0
+                              ? activeLevels
+                              : [...ALL_COACH_LEVELS]
+                            : activeLevels;
+                          void handleToggleCuration(tutor.id, tutor.name, nextApproved, nextSubjects, nextLevels);
+                        }}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-black cursor-pointer transition-all ${
+                          isApproved
+                            ? 'bg-rose-950/80 hover:bg-rose-900 border border-rose-600/70 text-rose-200'
+                            : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                        }`}
+                      >
+                        {isSaving ? 'Saving...' : isApproved ? 'Hide Coach' : 'Enable Both'}
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => toggleSubject('reading')}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
-                        isApproved && hasReading
-                          ? 'bg-[#FF5B00] border-[#FF5B00] text-white shadow-md'
-                          : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-[#FF5B00]/60'
-                      }`}
-                    >
-                      {isApproved && hasReading ? '✓ Reading & Literacy' : '+ Reading & Literacy'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => toggleSubject('maths')}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
-                        isApproved && hasMaths
-                          ? 'bg-[#84E000] border-[#84E000] text-slate-950 shadow-md'
-                          : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-[#84E000]/60'
-                      }`}
-                    >
-                      {isApproved && hasMaths ? '✓ Basic Maths' : '+ Basic Maths'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => {
-                        const nextApproved = !isApproved;
-                        const nextSubjects: FoundationSubject[] = nextApproved
-                          ? tutor.foundationSubjects.length > 0
-                            ? tutor.foundationSubjects
-                            : ['reading', 'maths']
-                          : tutor.foundationSubjects;
-                        void handleToggleCuration(tutor.id, tutor.name, nextApproved, nextSubjects);
-                      }}
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-black cursor-pointer transition-all ${
-                        isApproved
-                          ? 'bg-rose-950/80 hover:bg-rose-900 border border-rose-600/70 text-rose-200'
-                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                      }`}
-                    >
-                      {isSaving ? 'Saving...' : isApproved ? 'Hide Tutor' : 'Enable Both'}
-                    </button>
+                  {/* School-Level Category Visibility Toggles */}
+                  <div className="pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                      Show Coach For Categories:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ALL_COACH_LEVELS.map(lvl => {
+                        const checked = isApproved && activeLevels.includes(lvl);
+                        return (
+                          <button
+                            key={lvl}
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => toggleCategory(lvl)}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer transition-all ${
+                              checked
+                                ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-sm'
+                                : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-sky-400/60'
+                            }`}
+                          >
+                            {checked ? `✓ ${COACH_LEVEL_LABELS[lvl]}` : `+ ${COACH_LEVEL_LABELS[lvl]}`}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={enableAllCategories}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer transition-all ${
+                          isApproved && isAllLevels
+                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                            : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-emerald-400/60'
+                        }`}
+                      >
+                        {isApproved && isAllLevels ? '✓ All Levels' : 'Select All'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -2544,13 +2655,31 @@ export const SuperAdminPortal: React.FC = () => {
                 setPortalView('foundation_reset_curation');
               }}
               className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#FF5B00]/20 hover:bg-[#FF5B00]/30 border border-[#FF5B00]/70 text-orange-200 text-xs font-black transition-all cursor-pointer shadow-sm whitespace-nowrap"
-              title="Choose capable tutors visible in Catch-Up Mentors and enable Reading or Basic Maths"
+              title="Choose capable tutors visible in Catch-Up Coaches and enable Reading, Basic Maths, and school levels"
             >
               <Target className="w-3.5 h-3.5 text-[#FF5B00]" />
-              <span>Catch-Up Mentors</span>
+              <span>Catch-Up Coaches</span>
               <span className="px-1.5 py-0.5 rounded-full bg-[#FF5B00] text-white text-[10px] font-black tabular-nums">
                 {allRegisteredUsers.filter(u => u.role === 'tutor' && u.tutorData?.foundationResetApproved).length}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                playSound.tileTap();
+                setPaystackKeySaveMsg('');
+                setIsPaystackKeysModalOpen(true);
+                const cfg = await fetchLivePaystackConfig({ forceRefresh: true }).catch(() => null);
+                if (cfg?.publicKey && cfg.publicKey.startsWith('pk_live_')) {
+                  setInputPaystackPubKey(cfg.publicKey);
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-lime-950/80 hover:bg-lime-900 border border-[#84E000]/60 text-[#84E000] text-xs font-bold transition-all cursor-pointer shadow-sm whitespace-nowrap"
+              title="Configure Live Paystack Public and Secret Keys (Super Admin only)"
+            >
+              <Key className="w-3.5 h-3.5 text-[#84E000]" />
+              <span>Gateway Keys</span>
             </button>
 
             <button
@@ -2936,7 +3065,26 @@ export const SuperAdminPortal: React.FC = () => {
                         <div className="text-[11px] font-mono text-slate-300 truncate">
                           {item.secretName}
                         </div>
-                        <div className="text-[10px] text-slate-500">{item.where}</div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] text-slate-500">{item.where}</span>
+                          {item.label === 'Paystack Live Gateway' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                playSound.tileTap();
+                                setPaystackKeySaveMsg('');
+                                setIsPaystackKeysModalOpen(true);
+                                const cfg = await fetchLivePaystackConfig({ forceRefresh: true }).catch(() => null);
+                                if (cfg?.publicKey && cfg.publicKey.startsWith('pk_live_')) {
+                                  setInputPaystackPubKey(cfg.publicKey);
+                                }
+                              }}
+                              className="text-[10px] font-black text-[#84E000] hover:underline cursor-pointer shrink-0"
+                            >
+                              Configure Keys &rarr;
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -5719,6 +5867,163 @@ export const SuperAdminPortal: React.FC = () => {
                 Close Viewer
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paystack Live Gateway Keys Configuration Modal (Super Admin Only) */}
+      {isPaystackKeysModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xs">
+          <div className="bg-[#0B1526] border-2 border-[#84E000]/60 w-full max-w-md rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Key className="w-4 h-4 text-[#84E000]" />
+                <div>
+                  <h3 className="text-sm font-black text-white">Paystack Gateway Keys</h3>
+                  <p className="text-[10px] text-slate-400">
+                    Super Admin Only · {authorizedAdminEmail || 'Admin Session'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound.tileTap();
+                  setIsPaystackKeysModalOpen(false);
+                  setPaystackKeySaveMsg('');
+                }}
+                className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-300 leading-relaxed">
+              Live secret keys stay strictly in Super Admin configuration and are never shown in Parent Portal. Changes apply immediately to the running server; set{' '}
+              <span className="font-mono text-[#84E000]">PAYSTACK_PUBLIC_KEY</span> and{' '}
+              <span className="font-mono text-[#84E000]">PAYSTACK_SECRET_KEY</span> in Render Environment Variables for permanent persistence.
+            </div>
+
+            {paystackKeySaveMsg && (
+              <div
+                className={`p-2.5 rounded-xl text-xs font-bold border ${
+                  paystackKeySaveMsg.includes('applied') || paystackKeySaveMsg.includes('successfully')
+                    ? 'bg-emerald-950/70 border-[#84E000] text-emerald-100'
+                    : 'bg-rose-950/80 border-rose-600 text-rose-100'
+                }`}
+              >
+                {paystackKeySaveMsg}
+              </div>
+            )}
+
+            <form
+              onSubmit={async e => {
+                e.preventDefault();
+                playSound.tileTap();
+                setPaystackKeySaveMsg('');
+                const cleanPub = inputPaystackPubKey.trim();
+                const cleanSec = inputPaystackSecKey.trim();
+                if (cleanPub && !cleanPub.startsWith('pk_live_')) {
+                  playSound.buzz();
+                  setPaystackKeySaveMsg('Only Live Paystack Public Keys (pk_live_...) are permitted.');
+                  return;
+                }
+                if (cleanSec && !cleanSec.startsWith('sk_live_')) {
+                  playSound.buzz();
+                  setPaystackKeySaveMsg('Only Live Paystack Secret Keys (sk_live_...) are permitted.');
+                  return;
+                }
+                setIsSavingPaystackKeys(true);
+                try {
+                  const headers = await buildAdminHeaders(true);
+                  const res = await fetch('/api/paystack/save-keys', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({
+                      publicKey: cleanPub || undefined,
+                      secretKey: cleanSec || undefined,
+                      adminEmail: authorizedAdminEmail
+                    })
+                  });
+                  const { data, nonJsonError } = await safeParseApiJson(res);
+                  if (res.ok && data?.success) {
+                    playSound.correct();
+                    clearPaystackConfigCache();
+                    setPaystackKeySaveMsg(
+                      data.message || 'Paystack Live keys applied successfully!'
+                    );
+                    void fetchIntegrationsStatus();
+                    setTimeout(() => {
+                      setIsPaystackKeysModalOpen(false);
+                      setPaystackKeySaveMsg('');
+                    }, 2000);
+                  } else {
+                    playSound.buzz();
+                    setPaystackKeySaveMsg(
+                      data?.error || nonJsonError || 'Failed to update Paystack keys.'
+                    );
+                  }
+                } catch (err: any) {
+                  playSound.buzz();
+                  setPaystackKeySaveMsg(err?.message || 'Network error saving keys.');
+                } finally {
+                  setIsSavingPaystackKeys(false);
+                }
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="text-[11px] font-bold text-slate-200 block mb-1">
+                  Paystack Public Key (Client Checkout)
+                </label>
+                <input
+                  type="text"
+                  value={inputPaystackPubKey}
+                  onChange={e => setInputPaystackPubKey(e.target.value)}
+                  placeholder="pk_live_..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-[#84E000]"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-200 block mb-1">
+                  Paystack Secret Key (Server Verification)
+                </label>
+                <input
+                  type="password"
+                  value={inputPaystackSecKey}
+                  onChange={e => setInputPaystackSecKey(e.target.value)}
+                  placeholder="sk_live_..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-[#84E000]"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    setIsPaystackKeysModalOpen(false);
+                    setPaystackKeySaveMsg('');
+                  }}
+                  className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPaystackKeys}
+                  className="flex-1 py-2 px-3 rounded-xl bg-[#84E000] hover:bg-[#9AF215] text-slate-950 font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingPaystackKeys ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>Save Keys</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

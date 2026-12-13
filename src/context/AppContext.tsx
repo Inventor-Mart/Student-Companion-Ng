@@ -71,6 +71,7 @@ import {
   StudentBand,
   SchoolCurriculumTrack,
   SchoolCurriculumSettings,
+  FoundationCoachCategory,
   FoundationSubject,
   FoundationResetPlan,
   FoundationCheckIn,
@@ -830,7 +831,9 @@ interface AppContextType {
   foundationResetPlans: FoundationResetPlan[];
   activeFoundationPlan: FoundationResetPlan | null;
   foundationCheckIns: FoundationCheckIn[];
-  enterGuestFoundationReset: () => void;
+  foundationResetLaunchPerspective: 'student' | 'parent' | null;
+  enterGuestFoundationReset: (perspective?: 'student' | 'parent') => void;
+  exitFoundationResetLaunch: () => void;
   saveFoundationResetPlan: (
     plan: Omit<FoundationResetPlan, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'> & {
       id?: string;
@@ -858,6 +861,7 @@ interface AppContextType {
     tutorId: string;
     foundationResetApproved: boolean;
     foundationSubjects: FoundationSubject[];
+    foundationLevels?: FoundationCoachCategory[];
   }) => Promise<{ success: boolean; error?: string }>;
   feedbackInbox: UserFeedbackEntry[];
   isContactFeedbackOpen: boolean;
@@ -1599,6 +1603,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isUniformModalOpen, setUniformModalOpenState] = useState<boolean>(false);
   const [pendingExamExit, setPendingExamExit] = useState<{ title: string; onConfirm: () => void } | null>(null);
   const [showExitBackToast, setShowExitBackToast] = useState<boolean>(false);
+  const [foundationResetLaunchPerspective, setFoundationResetLaunchPerspective] = useState<'student' | 'parent' | null>(null);
+  const exitFoundationResetLaunch = useCallback(() => {
+    setFoundationResetLaunchPerspective(null);
+  }, []);
 
   const setCurrentScreen = useCallback((nextScreen: AppScreenType) => {
     setCurrentScreenRaw((prev) => {
@@ -1607,6 +1615,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (nextScreen === 'landing') {
           studentTabHistoryRef.current = ['dashboard'];
           setActiveStudentTabRaw('dashboard');
+          setFoundationResetLaunchPerspective(null);
         }
       } else {
         const currentStack = screenHistoryRef.current.filter((s) => s !== nextScreen && s !== 'splash');
@@ -9860,6 +9869,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return nextStudent;
     });
 
+    setFoundationResetLaunchPerspective(null);
     setCurrentRole('student');
     setActiveStudentTabRaw(band === 'primary_nursery' ? 'tutors' : 'dashboard');
     setCurrentScreen('app');
@@ -9881,6 +9891,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setGuestTrial(nextGuestTrial);
     safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+    setFoundationResetLaunchPerspective(null);
     setCurrentRole('parent');
     setCurrentScreen('app');
   }, [guestTrial, setCurrentScreen]);
@@ -9901,6 +9912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setGuestTrial(nextGuestTrial);
     safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+    setFoundationResetLaunchPerspective(null);
     setCurrentRole('parent');
     setCurrentScreen('app');
   }, [guestTrial, setCurrentScreen]);
@@ -10079,25 +10091,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [guestTrial, student, setCurrentScreen]);
 
-  const enterGuestFoundationReset = useCallback(() => {
-    const nowIso = new Date().toISOString();
-    const existingLock = guestTrial?.isClassLocked ? guestTrial : null;
-    const nextGuestTrial: GuestTrialSession = {
-      guestId: existingLock?.guestId || `guest-fr-${Date.now()}`,
-      role: 'parent',
-      parentWorkspaceMode: 'foundation_reset',
-      studentBand: existingLock?.studentBand,
-      lockedClassLevel: existingLock?.lockedClassLevel,
-      isClassLocked: Boolean(existingLock?.isClassLocked),
-      trialStartedAt: existingLock?.trialStartedAt || nowIso,
-      trialExpiresAt: existingLock?.trialExpiresAt || computeTrialExpiryIso(new Date(nowIso), NEW_STUDENT_TRIAL_DAYS),
-      isClaimed: false
-    };
-    setGuestTrial(nextGuestTrial);
-    safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
-    setCurrentRole('parent');
+  const enterGuestFoundationReset = useCallback((perspective: 'student' | 'parent' = 'student') => {
+    setFoundationResetLaunchPerspective(perspective);
+    if (!currentUserProfile) {
+      const nowIso = new Date().toISOString();
+      const existingLock = guestTrial?.isClassLocked ? guestTrial : null;
+      const nextGuestTrial: GuestTrialSession = {
+        guestId: existingLock?.guestId || `guest-fr-${Date.now()}`,
+        role: perspective,
+        parentWorkspaceMode: 'foundation_reset',
+        studentBand: existingLock?.studentBand,
+        lockedClassLevel: existingLock?.lockedClassLevel,
+        isClassLocked: Boolean(existingLock?.isClassLocked),
+        trialStartedAt: existingLock?.trialStartedAt || nowIso,
+        trialExpiresAt: existingLock?.trialExpiresAt || computeTrialExpiryIso(new Date(nowIso), NEW_STUDENT_TRIAL_DAYS),
+        isClaimed: false
+      };
+      setGuestTrial(nextGuestTrial);
+      safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+      setCurrentRole(perspective);
+    }
     setCurrentScreen('app');
-  }, [guestTrial, setCurrentScreen]);
+  }, [currentUserProfile, guestTrial, setCurrentScreen]);
 
   const refreshFoundationResetData = useCallback(async () => {
     if (!currentUserProfile || isOffline) return;
@@ -10265,7 +10280,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       parentId: payload.parentId,
       learnerName: payload.learnerName,
       tutorId: currentUserProfile.id,
-      tutorName: currentUserProfile.fullName || 'Catch-Up Mentor',
+      tutorName: currentUserProfile.fullName || 'Catch-Up Coach',
       bookingId: payload.bookingId,
       milestoneId: payload.milestoneId,
       milestoneTitle: payload.milestoneTitle,
@@ -10353,13 +10368,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     tutorId: string;
     foundationResetApproved: boolean;
     foundationSubjects: FoundationSubject[];
+    foundationLevels?: FoundationCoachCategory[];
   }): Promise<{ success: boolean; error?: string }> => {
     const cleanSubjects: FoundationSubject[] =
       params.foundationResetApproved && params.foundationSubjects.length === 0
         ? ['reading', 'maths']
         : Array.from(new Set(params.foundationSubjects));
 
+    const validLevelsInput: FoundationCoachCategory[] = Array.isArray(params.foundationLevels)
+      ? Array.from(
+          new Set(
+            params.foundationLevels.filter(
+              (l): l is FoundationCoachCategory =>
+                l === 'nursery_primary' || l === 'jss' || l === 'ss'
+            )
+          )
+        ).slice(0, 3)
+      : [];
+
     const existingUser = allRegisteredUsers.find(u => u.id === params.tutorId);
+    const existingPublicTutor = publicTutors.find(t => t.id === params.tutorId);
+    const inheritedLevels: FoundationCoachCategory[] =
+      Array.isArray(existingUser?.tutorData?.foundationLevels) && existingUser.tutorData.foundationLevels.length > 0
+        ? existingUser.tutorData.foundationLevels
+        : Array.isArray(existingPublicTutor?.foundationLevels) && existingPublicTutor.foundationLevels.length > 0
+          ? existingPublicTutor.foundationLevels
+          : ['nursery_primary', 'jss', 'ss'];
+
+    const cleanLevels: FoundationCoachCategory[] = params.foundationResetApproved
+      ? validLevelsInput.length > 0
+        ? validLevelsInput
+        : inheritedLevels
+      : validLevelsInput;
 
     // Update local directory + public tutor catalog immediately
     setAllRegisteredUsers(prev => {
@@ -10370,7 +10410,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               tutorData: {
                 ...(u.tutorData || ({} as any)),
                 foundationResetApproved: params.foundationResetApproved,
-                foundationSubjects: cleanSubjects
+                foundationSubjects: cleanSubjects,
+                foundationLevels: cleanLevels
               }
             }
           : u
@@ -10385,7 +10426,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {
               ...t,
               foundationResetApproved: params.foundationResetApproved,
-              foundationSubjects: cleanSubjects
+              foundationSubjects: cleanSubjects,
+              foundationLevels: cleanLevels
             }
           : t
       );
@@ -10404,6 +10446,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               tutorId: params.tutorId,
               foundationResetApproved: params.foundationResetApproved,
               foundationSubjects: cleanSubjects,
+              foundationLevels: cleanLevels,
               fallbackProfile: existingUser
             })
           });
@@ -10418,6 +10461,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void updateDoc(doc(db, 'public_tutors', docId), {
             foundationResetApproved: params.foundationResetApproved,
             foundationSubjects: cleanSubjects,
+            foundationLevels: cleanLevels,
             updatedAt: new Date().toISOString()
           }).catch(() => {});
           if (existingUser) {
@@ -10425,7 +10469,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               tutorData: {
                 ...(existingUser.tutorData || {}),
                 foundationResetApproved: params.foundationResetApproved,
-                foundationSubjects: cleanSubjects
+                foundationSubjects: cleanSubjects,
+                foundationLevels: cleanLevels
               }
             }).catch(() => {});
           }
@@ -10436,7 +10481,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     return { success: true };
-  }, [allRegisteredUsers, isOffline, isFirebaseConnected]);
+  }, [allRegisteredUsers, publicTutors, isOffline, isFirebaseConnected]);
 
   const openContactFeedbackModal = useCallback((sourceScreen?: string) => {
     setContactFeedbackSource(sourceScreen);
@@ -10555,7 +10600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         payload?.subtitle ||
         (payload?.mode === 'progress'
           ? 'Step-by-step progress in Nigerian Primary, JSS & SS learning'
-          : 'CBT practice, weekly notes, Foundation Reset catch-up, and Catch-Up Mentors'),
+          : 'CBT practice, weekly notes, Foundation Reset catch-up, and Catch-Up Coaches'),
       highlightStat: payload?.highlightStat,
       customMessage: payload?.customMessage
     };
@@ -10767,6 +10812,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAdminGamesUnlockOverride(false);
     setAdminAiCoachUnlockOverride(false);
     setTargetSignUpRole(null);
+    setFoundationResetLaunchPerspective(null);
     setIsOffline(false);
     setCurrentScreen('landing');
   };
@@ -13128,7 +13174,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         foundationResetPlans,
         activeFoundationPlan,
         foundationCheckIns,
+        foundationResetLaunchPerspective,
         enterGuestFoundationReset,
+        exitFoundationResetLaunch,
         saveFoundationResetPlan,
         refreshFoundationResetData,
         submitFoundationCheckIn,

@@ -1078,7 +1078,7 @@ service cloud.firestore {
                'degrees', 'certifications', 'examSpecializations', 'curriculumHighlights',
                'totalLessonsDelivered', 'completionRate', 'timetable', 'gender',
                'zoneId', 'zoneTier', 'zoneName', 'corridor', 'supportsKGPrimary',
-               'foundationResetApproved', 'foundationSubjects',
+               'foundationResetApproved', 'foundationSubjects', 'foundationLevels',
                'status', 'updatedAt'
              ]) &&
              data.id is string && isValidId(data.id) &&
@@ -1117,6 +1117,13 @@ service cloud.firestore {
                data.foundationSubjects.size() <= 2 &&
                (data.foundationSubjects.size() == 0 || data.foundationSubjects[0] in ['reading', 'maths']) &&
                (data.foundationSubjects.size() < 2 || data.foundationSubjects[1] in ['reading', 'maths'])
+             )) &&
+             (!('foundationLevels' in data) || (
+               data.foundationLevels is list &&
+               data.foundationLevels.size() <= 3 &&
+               (data.foundationLevels.size() == 0 || data.foundationLevels[0] in ['nursery_primary', 'jss', 'ss']) &&
+               (data.foundationLevels.size() < 2 || data.foundationLevels[1] in ['nursery_primary', 'jss', 'ss']) &&
+               (data.foundationLevels.size() < 3 || data.foundationLevels[2] in ['nursery_primary', 'jss', 'ss'])
              )) &&
              data.status in ['active', 'hidden'] &&
              data.updatedAt is string && data.updatedAt.size() <= 60;
@@ -1278,7 +1285,8 @@ service cloud.firestore {
           (!('walletFrozen' in incoming()) || incoming().walletFrozen == false) &&
           (!('tutorData' in incoming()) || (
             incoming().tutorData.get('foundationResetApproved', false) == false &&
-            incoming().tutorData.get('foundationSubjects', []).size() == 0
+            incoming().tutorData.get('foundationSubjects', []).size() == 0 &&
+            incoming().tutorData.get('foundationLevels', []).size() == 0
           ))
         )
       );
@@ -1294,7 +1302,8 @@ service cloud.firestore {
           (!('walletFrozen' in incoming()) || incoming().walletFrozen == existing().walletFrozen) &&
           (!('tutorData' in incoming()) || (
             incoming().tutorData.get('foundationResetApproved', false) == existing().get('tutorData', {}).get('foundationResetApproved', false) &&
-            incoming().tutorData.get('foundationSubjects', []) == existing().get('tutorData', {}).get('foundationSubjects', [])
+            incoming().tutorData.get('foundationSubjects', []) == existing().get('tutorData', {}).get('foundationSubjects', []) &&
+            incoming().tutorData.get('foundationLevels', []) == existing().get('tutorData', {}).get('foundationLevels', [])
           )) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'avatarUrl', 'parentData', 'tutorData'])
         )
@@ -1797,7 +1806,8 @@ service cloud.firestore {
         (
           isOwner(tutorId) &&
           (!('foundationResetApproved' in incoming()) || incoming().foundationResetApproved == false) &&
-          (!('foundationSubjects' in incoming()) || incoming().foundationSubjects.size() == 0)
+          (!('foundationSubjects' in incoming()) || incoming().foundationSubjects.size() == 0) &&
+          (!('foundationLevels' in incoming()) || incoming().foundationLevels.size() == 0)
         )
       );
       allow update: if isValidId(tutorId) && incoming().id == existing().id && isValidPublicTutorListing(incoming()) && (
@@ -1805,7 +1815,8 @@ service cloud.firestore {
         (
           isOwner(tutorId) &&
           incoming().get('foundationResetApproved', false) == existing().get('foundationResetApproved', false) &&
-          incoming().get('foundationSubjects', []) == existing().get('foundationSubjects', [])
+          incoming().get('foundationSubjects', []) == existing().get('foundationSubjects', []) &&
+          incoming().get('foundationLevels', []) == existing().get('foundationLevels', [])
         )
       );
       allow delete: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId));

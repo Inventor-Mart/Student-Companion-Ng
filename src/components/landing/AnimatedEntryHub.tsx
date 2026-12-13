@@ -40,7 +40,7 @@ interface AnimatedEntryHubProps {
   onSelectStudentClass: (classLevel: NigerianClassLevel, band: StudentBand) => void;
   onSelectPrimaryNursery: () => void;
   onSelectParentGuest: () => void;
-  onSelectFoundationReset: () => void;
+  onSelectFoundationReset: (perspective: 'student' | 'parent') => void;
   onSelectRoleOnboarding: (role: UserRole) => void;
   onOpenSignIn: () => void;
   onOpenSaveProgress: () => void;
@@ -96,9 +96,18 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
   const [step, setStep] = useState<EntryStep>('root');
   const [muted, setMuted] = useState<boolean>(() => getSoundMuted());
   const [lockNotice, setLockNotice] = useState<string | null>(null);
+  const [showFoundationRolePicker, setShowFoundationRolePicker] = useState<boolean>(false);
   const prefersReducedMotion = useReducedMotion();
 
-  // Hardware/Browser back navigation across grid drill-down levels
+  // Hardware/Browser back navigation across grid drill-down levels & picker modal
+  useBackHandler(
+    showFoundationRolePicker,
+    () => {
+      playSound.tileTap();
+      setShowFoundationRolePicker(false);
+    },
+    'animated-entry-hub-foundation-picker'
+  );
   useBackHandler(
     step !== 'root',
     () => {
@@ -562,8 +571,7 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
                     onClick={() => {
                       playSound.tileTap();
                       triggerHaptic('medium');
-                      setTimeout(() => playSound.correct(), 90);
-                      onSelectFoundationReset();
+                      setShowFoundationRolePicker(true);
                     }}
                     className="w-full rounded-3xl p-5 sm:p-6 text-left flex items-center justify-between gap-4 relative overflow-hidden cursor-pointer select-none bg-gradient-to-r from-[#FF5B00] via-[#F97316] to-[#84E000] text-slate-950 border-2 border-white/40 shadow-[0_16px_38px_rgba(255,91,0,0.34)]"
                   >
@@ -585,7 +593,7 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
                           Foundation Reset (Catch-Up)
                         </h3>
                         <p className="text-xs font-bold text-slate-950/90 leading-snug">
-                          Quick Reading &amp; Basic Maths gap check · Short milestones · Catch-Up Mentors
+                          Quick Reading &amp; Basic Maths gap check · Short milestones · Catch-Up Coaches
                         </p>
                       </div>
                     </div>
@@ -799,7 +807,7 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
                       playSound.tileTap();
                       triggerHaptic('medium');
                       setTimeout(() => playSound.correct(), 90);
-                      onSelectFoundationReset();
+                      onSelectFoundationReset('student');
                     }}
                     className="w-full rounded-3xl p-5 sm:p-6 text-left flex items-center justify-between gap-4 relative overflow-hidden cursor-pointer select-none bg-gradient-to-r from-[#FF5B00] via-[#FF7A1A] to-[#84E000] text-slate-950 border-2 border-white/35 shadow-[0_14px_34px_rgba(255,91,0,0.34)]"
                   >
@@ -962,6 +970,111 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
           </div>
         </footer>
       </div>
+
+      {/* Quick Student vs Parent Picker Modal on Landing Foundation Reset Tap */}
+      <AnimatePresence>
+        {showFoundationRolePicker && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => {
+              playSound.tileTap();
+              setShowFoundationRolePicker(false);
+            }}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92, y: 14 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-gradient-to-br from-[#0F1E3A] via-[#0B1528] to-[#111E33] border-2 border-[#84E000]/60 p-5 sm:p-6 shadow-[0_24px_60px_rgba(0,0,0,0.65)] space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider bg-[#FF5B00] text-white px-2.5 py-0.5 rounded-lg">
+                    <Target className="w-3 h-3" />
+                    Foundation Reset (Catch-Up)
+                  </span>
+                  <h3 className="text-lg font-black text-white tracking-tight">
+                    Who is checking in today?
+                  </h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Pick your view so we tailor the gap check, skill cards, and Catch-Up Coaches for you—no Parent PIN required.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    setShowFoundationRolePicker(false);
+                  }}
+                  aria-label="Close picker"
+                  className="p-1.5 rounded-xl bg-slate-900 text-slate-300 hover:text-white border border-slate-700 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    playSound.tileTap();
+                    triggerHaptic('medium');
+                    setTimeout(() => playSound.correct(), 85);
+                    setShowFoundationRolePicker(false);
+                    onSelectFoundationReset('student');
+                  }}
+                  className="rounded-2xl p-4 text-left bg-gradient-to-br from-[#84E000] via-[#84CC16] to-[#65A30D] text-slate-950 border-2 border-white/40 shadow-lg space-y-2 cursor-pointer"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-slate-950/15 flex items-center justify-center">
+                    <GraduationCap className="w-6 h-6 text-slate-950" />
+                  </div>
+                  <div>
+                    <span className="text-base font-black block leading-tight">
+                      I&apos;m a Student
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-900/90 block mt-0.5">
+                      Take the quick Reading &amp; Maths check and practice cards
+                    </span>
+                  </div>
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    playSound.tileTap();
+                    triggerHaptic('medium');
+                    setTimeout(() => playSound.correct(), 85);
+                    setShowFoundationRolePicker(false);
+                    onSelectFoundationReset('parent');
+                  }}
+                  className="rounded-2xl p-4 text-left bg-gradient-to-br from-[#FF5B00] via-[#FF6E1A] to-[#E04F00] text-white border-2 border-white/30 shadow-lg space-y-2 cursor-pointer"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
+                    <Users className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <span className="text-base font-black block leading-tight">
+                      I&apos;m a Parent
+                    </span>
+                    <span className="text-[11px] font-bold text-white/90 block mt-0.5">
+                      Assess your child&apos;s gaps &amp; browse vetted Catch-Up Coaches
+                    </span>
+                  </div>
+                </motion.button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

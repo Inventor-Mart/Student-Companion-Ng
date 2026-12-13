@@ -101,6 +101,8 @@ const AppContent: React.FC = () => {
     enterGuestParentBrowse,
     enterGuestPrimaryNurseryWorkspace,
     enterGuestFoundationReset,
+    foundationResetLaunchPerspective,
+    exitFoundationResetLaunch,
     openSaveProgressModal,
     openShareModal,
     openContactFeedbackModal
@@ -193,8 +195,8 @@ const AppContent: React.FC = () => {
           onSelectParentGuest={() => {
             enterGuestParentBrowse();
           }}
-          onSelectFoundationReset={() => {
-            enterGuestFoundationReset();
+          onSelectFoundationReset={(perspective) => {
+            enterGuestFoundationReset(perspective);
           }}
           onSelectRoleOnboarding={(role) => {
             setTargetSignUpRole(role);
@@ -453,6 +455,27 @@ const AppContent: React.FC = () => {
 
       {/* Main Viewport (Android Device Frame or Responsive Full Screen) */}
       <AndroidDeviceFrame>
+        {/* Direct Landing Foundation Reset Launch (Zero Parent PIN Gate for Student or Parent) */}
+        {(foundationResetLaunchPerspective ||
+          (currentRole === 'parent' &&
+            !isAuthenticated &&
+            isGuestSession &&
+            guestTrial?.parentWorkspaceMode === 'foundation_reset')) ? (
+          <FoundationResetWorkspace
+            launchPerspective={foundationResetLaunchPerspective || 'parent'}
+            showGuestBanner={!isAuthenticated || isGuestSession}
+            onBack={() => {
+              exitFoundationResetLaunch();
+              setCurrentScreen('landing');
+            }}
+            sourceContext={
+              foundationResetLaunchPerspective === 'student'
+                ? 'landing_foundation_reset_student'
+                : 'landing_foundation_reset_parent'
+            }
+          />
+        ) : (
+        <>
         {/* Role Router */}
         {currentRole === 'student' && (
           ['Nursery 1', 'Nursery 2', 'KG 1', 'KG 2', 'Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6'].includes(
@@ -752,13 +775,7 @@ const AppContent: React.FC = () => {
 
         {currentRole === 'parent' && (
           !isAuthenticated && isGuestSession ? (
-            guestTrial?.parentWorkspaceMode === 'foundation_reset' ? (
-              <FoundationResetWorkspace
-                showGuestBanner
-                onBack={() => setCurrentScreen('landing')}
-                sourceContext="landing_foundation_reset_guest"
-              />
-            ) : guestTrial?.parentWorkspaceMode === 'primary_nursery' ? (
+            guestTrial?.parentWorkspaceMode === 'primary_nursery' ? (
               <PrimaryNurseryWorkspace />
             ) : (
               <ParentGuestPreview />
@@ -814,6 +831,8 @@ const AppContent: React.FC = () => {
               onBackToDashboard={signOutApp}
             />
           )
+        )}
+        </>
         )}
 
         {/* Global Virtual Classroom Modal Overlay */}

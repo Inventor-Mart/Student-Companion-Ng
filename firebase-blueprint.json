@@ -1889,6 +1889,7 @@
         "supportsKGPrimary": { "type": "boolean" },
         "foundationResetApproved": { "type": "boolean" },
         "foundationSubjects": { "type": "array" },
+        "foundationLevels": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "hidden"] },
         "updatedAt": { "type": "string", "maxLength": 60 }
       },

@@ -454,6 +454,7 @@ export interface Tutor {
   reliabilityStrikes?: number;
   foundationResetApproved?: boolean;
   foundationSubjects?: FoundationSubject[];
+  foundationLevels?: FoundationCoachCategory[];
 }
 
 export type BookingType = 'online' | 'physical';
@@ -665,6 +666,7 @@ export interface RegisteredTutorData {
   supportsKGPrimary?: boolean;
   foundationResetApproved?: boolean;
   foundationSubjects?: FoundationSubject[];
+  foundationLevels?: FoundationCoachCategory[];
   nin?: string;
   idDocumentUrl?: string;
   cvResumeUrl?: string;
@@ -1701,6 +1703,7 @@ export interface SchoolCurriculumSettings {
 }
 
 export type FoundationSubject = 'reading' | 'maths';
+export type FoundationCoachCategory = 'nursery_primary' | 'jss' | 'ss';
 export type FoundationTrackSelection = 'reading' | 'maths' | 'both';
 export type FoundationLevel = 'Level 1' | 'Level 2' | 'Level 3';
 export type FoundationMilestoneStatus = 'completed' | 'current_focus' | 'next_up';

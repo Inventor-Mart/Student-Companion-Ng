@@ -21,7 +21,7 @@ import { useBackHandler } from '../../lib/backNavigation';
 const CATEGORIES: Array<{ id: FeedbackCategory; label: string }> = [
   { id: 'foundation_reset', label: 'Foundation Reset' },
   { id: 'suggestion', label: 'Suggestion' },
-  { id: 'tutor_question', label: 'Catch-Up Mentor Help' },
+  { id: 'tutor_question', label: 'Catch-Up Coach Help' },
   { id: 'issue', label: 'Report Issue' },
   { id: 'general', label: 'General Question' }
 ];

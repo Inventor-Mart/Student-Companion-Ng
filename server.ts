@@ -4359,7 +4359,7 @@ app.post('/api/paystack/verify-payment', async (req, res) => {
 
     if (!verifyRes.ok || !verifyJson.status) {
       const errorMsg = verifyJson.message === 'Invalid key'
-        ? 'Paystack Live Secret Key is invalid. Please configure an active sk_live_ key in Gateway Keys.'
+        ? 'Payment verification is temporarily unavailable. Please contact support for assistance.'
         : (verifyJson.message || 'Payment reference verification failed at Paystack');
       return res.status(400).json({
         success: false,

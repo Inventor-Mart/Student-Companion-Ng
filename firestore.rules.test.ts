@@ -436,25 +436,29 @@ test('Dirty Dozen #14: Tutors cannot self-approve for Foundation Reset on /publi
   const pubUpdate = normalizeRulesText(extractAllowStatement(pubBlock, ['update']));
   assert.ok(
     pubCreate.includes("incoming().foundationResetApproved == false") &&
-      pubCreate.includes("incoming().foundationSubjects.size() == 0"),
-    'public_tutors create must block non-admin tutors from setting foundationResetApproved or foundationSubjects'
+      pubCreate.includes("incoming().foundationSubjects.size() == 0") &&
+      pubCreate.includes("incoming().foundationLevels.size() == 0"),
+    'public_tutors create must block non-admin tutors from setting foundationResetApproved, foundationSubjects, or foundationLevels'
   );
   assert.ok(
     pubUpdate.includes("incoming().get('foundationResetApproved', false) == existing().get('foundationResetApproved', false)") &&
-      pubUpdate.includes("incoming().get('foundationSubjects', []) == existing().get('foundationSubjects', [])"),
-    'public_tutors update must freeze foundationResetApproved and foundationSubjects for non-admins'
+      pubUpdate.includes("incoming().get('foundationSubjects', []) == existing().get('foundationSubjects', [])") &&
+      pubUpdate.includes("incoming().get('foundationLevels', []) == existing().get('foundationLevels', [])"),
+    'public_tutors update must freeze foundationResetApproved, foundationSubjects, and foundationLevels for non-admins'
   );
 
   const usersBlock = extractMatchBlock(rulesSource, 'match /users/{userId}');
   const usersCreate = normalizeRulesText(extractAllowStatement(usersBlock, ['create']));
   const usersUpdate = normalizeRulesText(extractAllowStatement(usersBlock, ['update']));
   assert.ok(
-    usersCreate.includes("incoming().tutorData.get('foundationResetApproved', false) == false"),
-    'users create must block tutor self-approval for Foundation Reset'
+    usersCreate.includes("incoming().tutorData.get('foundationResetApproved', false) == false") &&
+      usersCreate.includes("incoming().tutorData.get('foundationLevels', []).size() == 0"),
+    'users create must block tutor self-approval or category assignment for Foundation Reset'
   );
   assert.ok(
-    usersUpdate.includes("incoming().tutorData.get('foundationResetApproved', false) == existing().get('tutorData', {}).get('foundationResetApproved', false)"),
-    'users update must freeze tutorData.foundationResetApproved for non-admins'
+    usersUpdate.includes("incoming().tutorData.get('foundationResetApproved', false) == existing().get('tutorData', {}).get('foundationResetApproved', false)") &&
+      usersUpdate.includes("incoming().tutorData.get('foundationLevels', []) == existing().get('tutorData', {}).get('foundationLevels', [])"),
+    'users update must freeze tutorData.foundationResetApproved and foundationLevels for non-admins'
   );
 });
 
