@@ -151,6 +151,9 @@ test('Dirty Dozen #1: Global default-deny safety net and zero unauthenticated ac
     'match /studentLinkRegistry/{code}',
     'match /schoolEnrollments/{enrollmentId}',
     'match /aiCoachUsage/{usageId}',
+    'match /foundation_reset_plans/{planId}',
+    'match /foundation_checkins/{checkInId}',
+    'match /user_feedback/{feedbackId}',
   ];
 
   for (const header of sensitiveBlocks) {
@@ -426,4 +429,53 @@ test('Dirty Dozen #13: Public tutor catalog isolates PII and restricts writes to
     assert.ok(!helperFn.includes(piiField), `isValidPublicTutorListing must NOT permit PII field ${piiField}`);
   }
 });
+
+test('Dirty Dozen #14: Tutors cannot self-approve for Foundation Reset on /public_tutors or /users', () => {
+  const pubBlock = extractMatchBlock(rulesSource, 'match /public_tutors/{tutorId}');
+  const pubCreate = normalizeRulesText(extractAllowStatement(pubBlock, ['create']));
+  const pubUpdate = normalizeRulesText(extractAllowStatement(pubBlock, ['update']));
+  assert.ok(
+    pubCreate.includes("incoming().foundationResetApproved == false") &&
+      pubCreate.includes("incoming().foundationSubjects.size() == 0"),
+    'public_tutors create must block non-admin tutors from setting foundationResetApproved or foundationSubjects'
+  );
+  assert.ok(
+    pubUpdate.includes("incoming().get('foundationResetApproved', false) == existing().get('foundationResetApproved', false)") &&
+      pubUpdate.includes("incoming().get('foundationSubjects', []) == existing().get('foundationSubjects', [])"),
+    'public_tutors update must freeze foundationResetApproved and foundationSubjects for non-admins'
+  );
+
+  const usersBlock = extractMatchBlock(rulesSource, 'match /users/{userId}');
+  const usersCreate = normalizeRulesText(extractAllowStatement(usersBlock, ['create']));
+  const usersUpdate = normalizeRulesText(extractAllowStatement(usersBlock, ['update']));
+  assert.ok(
+    usersCreate.includes("incoming().tutorData.get('foundationResetApproved', false) == false"),
+    'users create must block tutor self-approval for Foundation Reset'
+  );
+  assert.ok(
+    usersUpdate.includes("incoming().tutorData.get('foundationResetApproved', false) == existing().get('tutorData', {}).get('foundationResetApproved', false)"),
+    'users update must freeze tutorData.foundationResetApproved for non-admins'
+  );
+});
+
+test('Dirty Dozen #15: Foundation Reset plans, check-ins, and user feedback enforce isolation & Super Admin review lock', () => {
+  const planBlock = extractMatchBlock(rulesSource, 'match /foundation_reset_plans/{planId}');
+  const planCreate = normalizeRulesText(extractAllowStatement(planBlock, ['create']));
+  const planList = normalizeRulesText(extractAllowStatement(planBlock, ['list']));
+  assert.ok(planCreate.includes('isValidFoundationResetPlan(incoming())') && planCreate.includes('incoming().ownerId == request.auth.uid'));
+  assert.ok(planList.includes('resource.data.ownerId == request.auth.uid'));
+
+  const checkInBlock = extractMatchBlock(rulesSource, 'match /foundation_checkins/{checkInId}');
+  const checkInCreate = normalizeRulesText(extractAllowStatement(checkInBlock, ['create']));
+  const checkInUpdate = normalizeRulesText(extractAllowStatement(checkInBlock, ['update', 'delete']));
+  assert.ok(checkInCreate.includes('isValidFoundationCheckIn(incoming())') && checkInCreate.includes('incoming().tutorId == request.auth.uid'));
+  assert.ok(checkInUpdate.includes('isAdmin()'));
+
+  const feedbackBlock = extractMatchBlock(rulesSource, 'match /user_feedback/{feedbackId}');
+  const feedbackRead = normalizeRulesText(extractAllowStatement(feedbackBlock, ['get', 'list']));
+  const feedbackCreate = normalizeRulesText(extractAllowStatement(feedbackBlock, ['create']));
+  assert.ok(feedbackRead.includes('isAdmin()') && !feedbackRead.includes('isSignedIn()'), 'user_feedback read must be Super Admin only');
+  assert.ok(feedbackCreate.includes("incoming().status == 'open'") && feedbackCreate.includes('isValidUserFeedback(incoming())'));
+});
+
 

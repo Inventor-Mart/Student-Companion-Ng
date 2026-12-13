@@ -44,6 +44,9 @@ import { AppUpdateGate, OTAModulePausedCard, PausedFeatureModal } from './compon
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { LegalAgreementModal } from './components/common/LegalAgreementModal';
 import { DirectTutorChatDrawer } from './components/chat/DirectTutorChatDrawer';
+import { FoundationResetWorkspace } from './components/foundation/FoundationResetWorkspace';
+import { ContactFeedbackModal } from './components/common/ContactFeedbackModal';
+import { ShareProgressModal } from './components/common/ShareProgressModal';
 import { hasAcceptedCurrentAgreement } from './utils/platformLegalAndFees';
 import { useBackHandler } from './lib/backNavigation';
 
@@ -97,7 +100,10 @@ const AppContent: React.FC = () => {
     enterGuestStudentTrial,
     enterGuestParentBrowse,
     enterGuestPrimaryNurseryWorkspace,
-    openSaveProgressModal
+    enterGuestFoundationReset,
+    openSaveProgressModal,
+    openShareModal,
+    openContactFeedbackModal
   } = useApp();
 
   // Global LIFO Back Handlers for App-level Modals & Drawers
@@ -187,6 +193,9 @@ const AppContent: React.FC = () => {
           onSelectParentGuest={() => {
             enterGuestParentBrowse();
           }}
+          onSelectFoundationReset={() => {
+            enterGuestFoundationReset();
+          }}
           onSelectRoleOnboarding={(role) => {
             setTargetSignUpRole(role);
             setCurrentScreen('signup');
@@ -194,6 +203,10 @@ const AppContent: React.FC = () => {
           onOpenSignIn={() => setCurrentScreen('signin')}
           onOpenSaveProgress={() => openSaveProgressModal()}
           onOpenKnowMore={() => setCurrentScreen('know_more')}
+          onOpenShareApp={() =>
+            openShareModal({ mode: 'app', sourceContext: 'landing_hub' })
+          }
+          onOpenFeedback={() => openContactFeedbackModal('landing_hub')}
         />
       </>
     );
@@ -667,6 +680,14 @@ const AppContent: React.FC = () => {
                       />
                     )
                   )}
+                  {activeStudentTab === 'foundation-reset' && (
+                    <FoundationResetWorkspace
+                      defaultClassLevel={student.classLevel}
+                      defaultLearnerName={student.name || currentUserProfile?.fullName}
+                      onBack={() => setActiveStudentTab('dashboard')}
+                      sourceContext="student_dashboard_tab"
+                    />
+                  )}
                   {activeStudentTab === 'educator-importer' && (
                     isSuperAdmin ? (
                       <EducatorQuestionImporter
@@ -731,7 +752,13 @@ const AppContent: React.FC = () => {
 
         {currentRole === 'parent' && (
           !isAuthenticated && isGuestSession ? (
-            guestTrial?.parentWorkspaceMode === 'primary_nursery' ? (
+            guestTrial?.parentWorkspaceMode === 'foundation_reset' ? (
+              <FoundationResetWorkspace
+                showGuestBanner
+                onBack={() => setCurrentScreen('landing')}
+                sourceContext="landing_foundation_reset_guest"
+              />
+            ) : guestTrial?.parentWorkspaceMode === 'primary_nursery' ? (
               <PrimaryNurseryWorkspace />
             ) : (
               <ParentGuestPreview />
@@ -917,6 +944,8 @@ export default function App() {
       <AppContent />
       <OfflineIndicator />
       <BackNavigationOverlays />
+      <ContactFeedbackModal />
+      <ShareProgressModal />
     </AppProvider>
   );
 }

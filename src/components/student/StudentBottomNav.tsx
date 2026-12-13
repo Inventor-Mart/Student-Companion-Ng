@@ -15,16 +15,27 @@ import {
   ChevronUp,
   Volume2,
   VolumeX,
-  Award
+  Award,
+  Target,
+  Share2,
+  MessageCircle
 } from 'lucide-react';
 import { OTAFeatureKey } from '../../types';
 import { PausedBadge } from '../common/AppUpdateGate';
 import { playSound, toggleSoundMuted, getSoundMuted } from '../../utils/audioSynthesis';
+import { isClassEligibleForFoundationReset } from '../../data/foundationResetData';
 import { motion, AnimatePresence } from 'motion/react';
 import { useBackHandler } from '../../lib/backNavigation';
 
 export const StudentBottomNav: React.FC = () => {
-  const { activeStudentTab, setActiveStudentTab, student, isFeatureEnabled } = useApp();
+  const {
+    activeStudentTab,
+    setActiveStudentTab,
+    student,
+    isFeatureEnabled,
+    openShareModal,
+    openContactFeedbackModal
+  } = useApp();
   const [isMoreDrawerOpen, setIsMoreDrawerOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(getSoundMuted());
 
@@ -75,9 +86,12 @@ export const StudentBottomNav: React.FC = () => {
 
   const isAspirant = student.classLevel === 'University Aspirant';
 
+  const isFoundationEligible = isClassEligibleForFoundationReset(student.classLevel);
+
   // Secondary hubs accessible in quick-access drawer; paused hubs remain visible with Paused indicator
   const secondaryHubs: Array<{
     id:
+      | 'foundation-reset'
       | 'ai-coach'
       | 'cbt'
       | 'exam-prep'
@@ -104,6 +118,16 @@ export const StudentBottomNav: React.FC = () => {
         { id: 'ai-coach', label: 'AI Study Coach', icon: Sparkles, color: 'text-[#FF5B00] bg-[#FF5B00]/10 border-[#FF5B00]/30', featureKey: 'aiCoach' },
       ]
     : [
+        ...(isFoundationEligible
+          ? [
+              {
+                id: 'foundation-reset' as const,
+                label: 'Foundation Reset',
+                icon: Target,
+                color: 'text-[#FF5B00] bg-[#FF5B00]/15 border-[#FF5B00]/40'
+              }
+            ]
+          : []),
         { id: 'bece-past-questions', label: 'BECE Past Questions (2015–2024)', icon: Award, color: 'text-amber-400 bg-amber-400/10 border-amber-400/30' },
         { id: 'ai-coach', label: 'AI Study Coach', icon: Sparkles, color: 'text-[#84CC16] bg-[#84CC16]/10 border-[#84CC16]/30', featureKey: 'aiCoach' },
         { id: 'cbt', label: 'CBT Exam Drills', icon: Trophy, color: 'text-[#FF5B00] bg-[#FF5B00]/10 border-[#FF5B00]/30', featureKey: 'cbtExams' },
@@ -262,6 +286,33 @@ export const StudentBottomNav: React.FC = () => {
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    setIsMoreDrawerOpen(false);
+                    openShareModal({ mode: 'app', sourceContext: 'student_more_drawer' });
+                  }}
+                  className="min-h-[42px] px-3 py-2 rounded-xl bg-[#84E000]/15 hover:bg-[#84E000]/25 border border-[#84E000]/40 text-[#84E000] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share App</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    setIsMoreDrawerOpen(false);
+                    openContactFeedbackModal('student_more_drawer');
+                  }}
+                  className="min-h-[42px] px-3 py-2 rounded-xl bg-[#FF5B00]/15 hover:bg-[#FF5B00]/25 border border-[#FF5B00]/40 text-orange-200 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 text-[#FF5B00]" />
+                  <span>Contact / Feedback</span>
+                </button>
               </div>
             </motion.div>
           </div>

@@ -70,7 +70,13 @@ import {
   GuestTrialSession,
   StudentBand,
   SchoolCurriculumTrack,
-  SchoolCurriculumSettings
+  SchoolCurriculumSettings,
+  FoundationSubject,
+  FoundationResetPlan,
+  FoundationCheckIn,
+  FeedbackCategory,
+  UserFeedbackEntry,
+  SharePayload
 } from '../types';
 import {
   NEW_STUDENT_TRIAL_DAYS,
@@ -367,8 +373,8 @@ interface AppContextType {
   isFirebaseConnected: boolean;
 
   // Student Navigation
-  activeStudentTab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer';
-  setActiveStudentTab: (tab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer') => void;
+  activeStudentTab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer' | 'foundation-reset';
+  setActiveStudentTab: (tab: 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer' | 'foundation-reset') => void;
   pendingTournamentExam: {
     tournamentId: string;
     examPaperId: string;
@@ -819,6 +825,58 @@ interface AppContextType {
     code: string;
     newPin: string;
   }) => Promise<{ success: boolean; error?: string }>;
+
+  // Foundation Reset (Catch-Up) Plans, Tutor Check-Ins, Feedback & Sharing
+  foundationResetPlans: FoundationResetPlan[];
+  activeFoundationPlan: FoundationResetPlan | null;
+  foundationCheckIns: FoundationCheckIn[];
+  enterGuestFoundationReset: () => void;
+  saveFoundationResetPlan: (
+    plan: Omit<FoundationResetPlan, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'> & {
+      id?: string;
+      ownerId?: string;
+      createdAt?: string;
+    }
+  ) => Promise<FoundationResetPlan>;
+  refreshFoundationResetData: () => Promise<void>;
+  submitFoundationCheckIn: (payload: {
+    planId: string;
+    learnerId?: string;
+    parentId?: string;
+    learnerName: string;
+    bookingId?: string;
+    milestoneId?: string;
+    milestoneTitle?: string;
+    milestoneOutcome: 'kept_focus' | 'completed_advanced';
+    track?: FoundationSubject;
+    updatedLevel?: 'Level 1' | 'Level 2' | 'Level 3';
+    gapAddressedNote: string;
+    nextTargetNote: string;
+    sessionFormat?: 'online' | 'offline';
+  }) => Promise<{ success: boolean; checkIn?: FoundationCheckIn; error?: string }>;
+  updateTutorFoundationCuration: (params: {
+    tutorId: string;
+    foundationResetApproved: boolean;
+    foundationSubjects: FoundationSubject[];
+  }) => Promise<{ success: boolean; error?: string }>;
+  feedbackInbox: UserFeedbackEntry[];
+  isContactFeedbackOpen: boolean;
+  contactFeedbackSource: string | undefined;
+  openContactFeedbackModal: (sourceScreen?: string) => void;
+  closeContactFeedbackModal: () => void;
+  submitUserFeedback: (payload: {
+    userName: string;
+    contactInfo?: string;
+    category: FeedbackCategory;
+    message: string;
+    sourceScreen?: string;
+  }) => Promise<{ success: boolean; error?: string }>;
+  refreshFeedbackInbox: () => Promise<void>;
+  markFeedbackReviewed: (feedbackId: string, nextStatus?: 'open' | 'reviewed') => Promise<void>;
+  isShareModalOpen: boolean;
+  activeSharePayload: SharePayload | null;
+  openShareModal: (payload?: Partial<SharePayload>) => void;
+  closeShareModal: () => void;
 }
 
 const INITIAL_EMPTY_STUDENT: StudentProfile = {
@@ -1434,6 +1492,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [saveProgressReason, setSaveProgressReason] = useState<string | undefined>(undefined);
   const [saveProgressRoleOverride, setSaveProgressRoleOverride] = useState<'student' | 'parent' | undefined>(undefined);
 
+  // Foundation Reset (Catch-Up), Feedback Inbox & Share Modal States
+  const [foundationResetPlans, setFoundationResetPlans] = useState<FoundationResetPlan[]>(() => {
+    const saved = safeGetItem('sc_foundation_plans');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+  const [foundationCheckIns, setFoundationCheckIns] = useState<FoundationCheckIn[]>(() => {
+    const saved = safeGetItem('sc_foundation_checkins');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+  const [feedbackInbox, setFeedbackInbox] = useState<UserFeedbackEntry[]>(() => {
+    const saved = safeGetItem('sc_feedback_inbox');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+  const [isContactFeedbackOpen, setIsContactFeedbackOpen] = useState<boolean>(false);
+  const [contactFeedbackSource, setContactFeedbackSource] = useState<string | undefined>(undefined);
+  const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
+  const [activeSharePayload, setActiveSharePayload] = useState<SharePayload | null>(null);
+
   // Navigation & Presentation (bound to registered role or active guest session)
   const [currentRole, setCurrentRole] = useState<UserRole>(() => {
     const saved = safeGetItem('sc_user_profile');
@@ -1477,7 +1571,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const dismissOfflineSyncNotice = useCallback(() => setOfflineSyncNotice(null), []);
   const [isLandingView, setIsLandingView] = useState<boolean>(false);
   type AppScreenType = 'splash' | 'landing' | 'signin' | 'signup' | 'know_more' | 'app';
-  type StudentTabType = 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer';
+  type StudentTabType = 'dashboard' | 'syllabus' | 'cbt' | 'competitions' | 'formulas' | 'tutors' | 'games' | 'ai-coach' | 'community' | 'exam-prep' | 'aspirant-cbt' | 'aspirant-past-questions' | 'bece-past-questions' | 'admission-guide' | 'mock-tournaments' | 'educator-importer' | 'foundation-reset';
 
   const [currentScreen, setCurrentScreenRaw] = useState<AppScreenType>(() => {
     const returnTarget = peekGoogleAuthReturnTarget();
@@ -9919,6 +10013,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return updated;
       });
 
+      // Migrate any guest Foundation Reset plan saved before sign-up
+      const pendingGuestPlanRaw = safeGetItem('sc_guest_foundation_plan');
+      if (pendingGuestPlanRaw) {
+        try {
+          const parsedGuestPlan = JSON.parse(pendingGuestPlanRaw) as FoundationResetPlan;
+          const migratedPlan: FoundationResetPlan = {
+            ...parsedGuestPlan,
+            id: `frplan_${returnedProfile.id}`,
+            ownerId: returnedProfile.id,
+            learnerId: params.role === 'student' ? returnedProfile.id : parsedGuestPlan.learnerId,
+            parentId: params.role === 'parent' ? returnedProfile.id : parsedGuestPlan.parentId,
+            learnerName: parsedGuestPlan.learnerName || returnedProfile.fullName,
+            updatedAt: new Date().toISOString()
+          };
+          setFoundationResetPlans(prev => {
+            const next = [migratedPlan, ...prev.filter(p => p.id !== migratedPlan.id && p.id !== parsedGuestPlan.id)];
+            safeSetItem('sc_foundation_plans', JSON.stringify(next));
+            return next;
+          });
+          safeRemoveItem('sc_guest_foundation_plan');
+          const reqHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (payload.sessionToken) {
+            reqHeaders['X-SC-Auth-Token'] = payload.sessionToken;
+          }
+          void fetch('/api/foundation-reset/plans', {
+            method: 'POST',
+            headers: reqHeaders,
+            body: JSON.stringify(migratedPlan)
+          }).catch(() => null);
+        } catch {}
+      }
+
       setGuestTrial(null);
       safeRemoveItem('sc_guest_trial');
       setCurrentRole(params.role);
@@ -9952,6 +10078,494 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: true };
     }
   }, [guestTrial, student, setCurrentScreen]);
+
+  const enterGuestFoundationReset = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const existingLock = guestTrial?.isClassLocked ? guestTrial : null;
+    const nextGuestTrial: GuestTrialSession = {
+      guestId: existingLock?.guestId || `guest-fr-${Date.now()}`,
+      role: 'parent',
+      parentWorkspaceMode: 'foundation_reset',
+      studentBand: existingLock?.studentBand,
+      lockedClassLevel: existingLock?.lockedClassLevel,
+      isClassLocked: Boolean(existingLock?.isClassLocked),
+      trialStartedAt: existingLock?.trialStartedAt || nowIso,
+      trialExpiresAt: existingLock?.trialExpiresAt || computeTrialExpiryIso(new Date(nowIso), NEW_STUDENT_TRIAL_DAYS),
+      isClaimed: false
+    };
+    setGuestTrial(nextGuestTrial);
+    safeSetItem('sc_guest_trial', JSON.stringify(nextGuestTrial));
+    setCurrentRole('parent');
+    setCurrentScreen('app');
+  }, [guestTrial, setCurrentScreen]);
+
+  const refreshFoundationResetData = useCallback(async () => {
+    if (!currentUserProfile || isOffline) return;
+    try {
+      const headers = await getFirebaseAuthHeaders().catch(() => ({}));
+      if (!hasAppAuthHeader(headers)) return;
+      const scope = currentUserProfile.role === 'tutor' ? '?scope=tutor' : '';
+      const [plansRes, checkInsRes] = await Promise.all([
+        fetch(`/api/foundation-reset/plans${scope}`, { headers }),
+        fetch('/api/foundation-reset/checkins', { headers })
+      ]);
+      if (plansRes.ok) {
+        const data = await plansRes.json().catch(() => null);
+        if (Array.isArray(data?.plans)) {
+          setFoundationResetPlans(prev => {
+            const byId = new Map<string, FoundationResetPlan>();
+            for (const p of prev) byId.set(p.id, p);
+            for (const p of data.plans) byId.set(p.id, p);
+            const merged = Array.from(byId.values());
+            safeSetItem('sc_foundation_plans', JSON.stringify(merged));
+            return merged;
+          });
+        }
+      }
+      if (checkInsRes.ok) {
+        const data = await checkInsRes.json().catch(() => null);
+        if (Array.isArray(data?.checkIns)) {
+          setFoundationCheckIns(prev => {
+            const byId = new Map<string, FoundationCheckIn>();
+            for (const c of prev) byId.set(c.id, c);
+            for (const c of data.checkIns) byId.set(c.id, c);
+            const merged = Array.from(byId.values()).sort(
+              (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+            );
+            safeSetItem('sc_foundation_checkins', JSON.stringify(merged));
+            return merged;
+          });
+        }
+      }
+    } catch {}
+  }, [currentUserProfile, isOffline]);
+
+  useEffect(() => {
+    if (isAuthenticated && currentUserProfile) {
+      const pendingRaw = safeGetItem('sc_guest_foundation_plan');
+      if (pendingRaw) {
+        try {
+          const parsed = JSON.parse(pendingRaw) as FoundationResetPlan;
+          const migrated: FoundationResetPlan = {
+            ...parsed,
+            id: `frplan_${currentUserProfile.id}`,
+            ownerId: currentUserProfile.id,
+            learnerId: currentUserProfile.role === 'student' ? currentUserProfile.id : parsed.learnerId,
+            parentId: currentUserProfile.role === 'parent' ? currentUserProfile.id : parsed.parentId,
+            learnerName: parsed.learnerName || currentUserProfile.fullName || 'Learner',
+            updatedAt: new Date().toISOString()
+          };
+          safeRemoveItem('sc_guest_foundation_plan');
+          setFoundationResetPlans(prev => {
+            const next = [migrated, ...prev.filter(p => p.id !== migrated.id && p.id !== parsed.id)];
+            safeSetItem('sc_foundation_plans', JSON.stringify(next));
+            return next;
+          });
+          void (async () => {
+            try {
+              const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+              if (hasAppAuthHeader(headers)) {
+                await fetch('/api/foundation-reset/plans', {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify(migrated)
+                });
+              }
+            } catch {}
+          })();
+        } catch {}
+      }
+      void refreshFoundationResetData();
+    }
+  }, [isAuthenticated, currentUserProfile?.id]);
+
+  const saveFoundationResetPlan = useCallback(async (
+    planInput: Omit<FoundationResetPlan, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'> & {
+      id?: string;
+      ownerId?: string;
+      createdAt?: string;
+    }
+  ): Promise<FoundationResetPlan> => {
+    const nowIso = new Date().toISOString();
+    const ownerId = currentUserProfile?.id || guestTrial?.guestId || 'guest_foundation';
+    const planId = planInput.id || (currentUserProfile ? `frplan_${currentUserProfile.id}` : 'frplan_guest');
+    const savedPlan: FoundationResetPlan = {
+      ...planInput,
+      id: planId,
+      ownerId: planInput.ownerId || ownerId,
+      learnerId: planInput.learnerId || (currentUserProfile?.role === 'student' ? currentUserProfile.id : undefined),
+      parentId: planInput.parentId || (currentUserProfile?.role === 'parent' ? currentUserProfile.id : undefined),
+      createdAt: planInput.createdAt || nowIso,
+      updatedAt: nowIso
+    };
+
+    if (!currentUserProfile) {
+      safeSetItem('sc_guest_foundation_plan', JSON.stringify(savedPlan));
+    }
+
+    setFoundationResetPlans(prev => {
+      const next = [savedPlan, ...prev.filter(p => p.id !== savedPlan.id)];
+      safeSetItem('sc_foundation_plans', JSON.stringify(next));
+      return next;
+    });
+
+    if (currentUserProfile && !isOffline) {
+      try {
+        const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+        if (hasAppAuthHeader(headers)) {
+          await fetch('/api/foundation-reset/plans', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(savedPlan)
+          });
+        }
+      } catch {}
+    }
+
+    return savedPlan;
+  }, [currentUserProfile, guestTrial, isOffline]);
+
+  const activeFoundationPlan = React.useMemo(() => {
+    if (foundationResetPlans.length === 0) return null;
+    if (currentUserProfile) {
+      const match = foundationResetPlans.find(
+        p =>
+          p.ownerId === currentUserProfile.id ||
+          p.learnerId === currentUserProfile.id ||
+          p.parentId === currentUserProfile.id
+      );
+      if (match) return match;
+    }
+    return foundationResetPlans[0] || null;
+  }, [foundationResetPlans, currentUserProfile]);
+
+  const submitFoundationCheckIn = useCallback(async (payload: {
+    planId: string;
+    learnerId?: string;
+    parentId?: string;
+    learnerName: string;
+    bookingId?: string;
+    milestoneId?: string;
+    milestoneTitle?: string;
+    milestoneOutcome: 'kept_focus' | 'completed_advanced';
+    track?: FoundationSubject;
+    updatedLevel?: 'Level 1' | 'Level 2' | 'Level 3';
+    gapAddressedNote: string;
+    nextTargetNote: string;
+    sessionFormat?: 'online' | 'offline';
+  }): Promise<{ success: boolean; checkIn?: FoundationCheckIn; error?: string }> => {
+    if (!currentUserProfile) {
+      return { success: false, error: 'Please sign in as a tutor to log a check-in.' };
+    }
+    const nowIso = new Date().toISOString();
+    const localCheckIn: FoundationCheckIn = {
+      id: `frchk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      planId: payload.planId,
+      learnerId: payload.learnerId,
+      parentId: payload.parentId,
+      learnerName: payload.learnerName,
+      tutorId: currentUserProfile.id,
+      tutorName: currentUserProfile.fullName || 'Catch-Up Mentor',
+      bookingId: payload.bookingId,
+      milestoneId: payload.milestoneId,
+      milestoneTitle: payload.milestoneTitle,
+      milestoneOutcome: payload.milestoneOutcome,
+      track: payload.track,
+      updatedLevel: payload.updatedLevel,
+      gapAddressedNote: payload.gapAddressedNote.trim(),
+      nextTargetNote: payload.nextTargetNote.trim(),
+      sessionFormat: payload.sessionFormat || 'online',
+      createdAt: nowIso
+    };
+
+    // Optimistic update of check-in & local milestone progress
+    setFoundationCheckIns(prev => {
+      const next = [localCheckIn, ...prev];
+      safeSetItem('sc_foundation_checkins', JSON.stringify(next));
+      return next;
+    });
+
+    setFoundationResetPlans(prev => {
+      const next = prev.map(plan => {
+        if (plan.id !== payload.planId) return plan;
+        const nextMilestones = [...plan.milestones];
+        if (payload.milestoneOutcome === 'completed_advanced') {
+          let targetIdx = payload.milestoneId
+            ? nextMilestones.findIndex(m => m.id === payload.milestoneId)
+            : nextMilestones.findIndex(m => m.status === 'current_focus' && (!payload.track || m.track === payload.track));
+          if (targetIdx === -1) {
+            targetIdx = nextMilestones.findIndex(m => m.status === 'current_focus');
+          }
+          if (targetIdx !== -1) {
+            const track = nextMilestones[targetIdx].track;
+            nextMilestones[targetIdx] = {
+              ...nextMilestones[targetIdx],
+              status: 'completed',
+              completedAt: nowIso
+            };
+            const nextUpIdx = nextMilestones.findIndex(
+              (m, idx) => idx > targetIdx && m.status === 'next_up' && m.track === track
+            );
+            const fallbackIdx = nextUpIdx !== -1 ? nextUpIdx : nextMilestones.findIndex(m => m.status === 'next_up');
+            if (fallbackIdx !== -1) {
+              nextMilestones[fallbackIdx] = { ...nextMilestones[fallbackIdx], status: 'current_focus' };
+            }
+          }
+        }
+        return {
+          ...plan,
+          ...(payload.updatedLevel && payload.track === 'reading' ? { readingLevel: payload.updatedLevel } : {}),
+          ...(payload.updatedLevel && payload.track === 'maths' ? { mathsLevel: payload.updatedLevel } : {}),
+          milestones: nextMilestones,
+          assignedTutorIds: Array.from(new Set([...(plan.assignedTutorIds || []), currentUserProfile.id])),
+          updatedAt: nowIso
+        };
+      });
+      safeSetItem('sc_foundation_plans', JSON.stringify(next));
+      return next;
+    });
+
+    if (!isOffline) {
+      try {
+        const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+        if (hasAppAuthHeader(headers)) {
+          const res = await fetch('/api/foundation-reset/checkins', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(localCheckIn)
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.plan) {
+            setFoundationResetPlans(prev => {
+              const next = prev.map(p => (p.id === data.plan.id ? data.plan : p));
+              safeSetItem('sc_foundation_plans', JSON.stringify(next));
+              return next;
+            });
+          }
+        }
+      } catch {}
+    }
+
+    return { success: true, checkIn: localCheckIn };
+  }, [currentUserProfile, isOffline]);
+
+  const updateTutorFoundationCuration = useCallback(async (params: {
+    tutorId: string;
+    foundationResetApproved: boolean;
+    foundationSubjects: FoundationSubject[];
+  }): Promise<{ success: boolean; error?: string }> => {
+    const cleanSubjects: FoundationSubject[] =
+      params.foundationResetApproved && params.foundationSubjects.length === 0
+        ? ['reading', 'maths']
+        : Array.from(new Set(params.foundationSubjects));
+
+    const existingUser = allRegisteredUsers.find(u => u.id === params.tutorId);
+
+    // Update local directory + public tutor catalog immediately
+    setAllRegisteredUsers(prev => {
+      const next = prev.map(u =>
+        u.id === params.tutorId
+          ? {
+              ...u,
+              tutorData: {
+                ...(u.tutorData || ({} as any)),
+                foundationResetApproved: params.foundationResetApproved,
+                foundationSubjects: cleanSubjects
+              }
+            }
+          : u
+      );
+      safeSetItem('sc_all_users', JSON.stringify(next));
+      return next;
+    });
+
+    setPublicTutors(prev => {
+      const next = prev.map(t =>
+        t.id === params.tutorId
+          ? {
+              ...t,
+              foundationResetApproved: params.foundationResetApproved,
+              foundationSubjects: cleanSubjects
+            }
+          : t
+      );
+      safeSetItem('sc_public_tutors', JSON.stringify(next));
+      return next;
+    });
+
+    if (!isOffline) {
+      try {
+        const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+        if (hasAppAuthHeader(headers)) {
+          const res = await fetch('/api/admin/foundation-reset/tutor-curation', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              tutorId: params.tutorId,
+              foundationResetApproved: params.foundationResetApproved,
+              foundationSubjects: cleanSubjects,
+              fallbackProfile: existingUser
+            })
+          });
+          if (!res.ok) {
+            const payload = await res.json().catch(() => null);
+            return { success: false, error: payload?.error || 'Could not persist tutor curation update.' };
+          }
+        }
+        // Also mirror to Firestore public_tutors when Super Admin Google session is active
+        if (isFirebaseConnected && auth.currentUser?.emailVerified && isSuperAdminEmail(auth.currentUser.email)) {
+          const docId = sanitizeFirestoreDocId(params.tutorId);
+          void updateDoc(doc(db, 'public_tutors', docId), {
+            foundationResetApproved: params.foundationResetApproved,
+            foundationSubjects: cleanSubjects,
+            updatedAt: new Date().toISOString()
+          }).catch(() => {});
+          if (existingUser) {
+            void updateDoc(doc(db, 'users', docId), {
+              tutorData: {
+                ...(existingUser.tutorData || {}),
+                foundationResetApproved: params.foundationResetApproved,
+                foundationSubjects: cleanSubjects
+              }
+            }).catch(() => {});
+          }
+        }
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'Network error updating tutor curation.' };
+      }
+    }
+
+    return { success: true };
+  }, [allRegisteredUsers, isOffline, isFirebaseConnected]);
+
+  const openContactFeedbackModal = useCallback((sourceScreen?: string) => {
+    setContactFeedbackSource(sourceScreen);
+    setIsContactFeedbackOpen(true);
+  }, []);
+
+  const closeContactFeedbackModal = useCallback(() => {
+    setIsContactFeedbackOpen(false);
+  }, []);
+
+  const submitUserFeedback = useCallback(async (payload: {
+    userName: string;
+    contactInfo?: string;
+    category: FeedbackCategory;
+    message: string;
+    sourceScreen?: string;
+  }): Promise<{ success: boolean; error?: string }> => {
+    const cleanMsg = payload.message.trim();
+    if (cleanMsg.length < 3) {
+      return { success: false, error: 'Please write a short message (at least 3 characters).' };
+    }
+    const localEntry: UserFeedbackEntry = {
+      id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: currentUserProfile?.id,
+      userName: payload.userName.trim() || currentUserProfile?.fullName || 'Visitor',
+      userRole: currentUserProfile?.role || guestTrial?.role || 'guest',
+      contactInfo: payload.contactInfo?.trim() || undefined,
+      category: payload.category,
+      message: cleanMsg,
+      sourceScreen: payload.sourceScreen || contactFeedbackSource || currentScreen,
+      status: 'open',
+      createdAt: new Date().toISOString()
+    };
+
+    setFeedbackInbox(prev => {
+      const next = [localEntry, ...prev];
+      safeSetItem('sc_feedback_inbox', JSON.stringify(next));
+      return next;
+    });
+
+    if (!isOffline) {
+      try {
+        const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' }).catch(() => ({
+          'Content-Type': 'application/json'
+        }));
+        const res = await fetch('/api/feedback', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(localEntry)
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.feedback) {
+            setFeedbackInbox(prev => {
+              const next = [data.feedback, ...prev.filter(i => i.id !== localEntry.id && i.id !== data.feedback.id)];
+              safeSetItem('sc_feedback_inbox', JSON.stringify(next));
+              return next;
+            });
+          }
+        }
+      } catch {}
+    }
+
+    return { success: true };
+  }, [currentUserProfile, guestTrial, contactFeedbackSource, currentScreen, isOffline]);
+
+  const refreshFeedbackInbox = useCallback(async () => {
+    if (!isSuperAdmin || isOffline) return;
+    try {
+      const headers = await getFirebaseAuthHeaders();
+      if (!hasAppAuthHeader(headers)) return;
+      const res = await fetch('/api/feedback', { headers });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.items)) {
+          setFeedbackInbox(prev => {
+            const byId = new Map<string, UserFeedbackEntry>();
+            for (const item of prev) byId.set(item.id, item);
+            for (const item of data.items) byId.set(item.id, item);
+            const merged = Array.from(byId.values()).sort(
+              (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+            );
+            safeSetItem('sc_feedback_inbox', JSON.stringify(merged));
+            return merged;
+          });
+        }
+      }
+    } catch {}
+  }, [isSuperAdmin, isOffline]);
+
+  const markFeedbackReviewed = useCallback(async (feedbackId: string, nextStatus: 'open' | 'reviewed' = 'reviewed') => {
+    setFeedbackInbox(prev => {
+      const next = prev.map(item => (item.id === feedbackId ? { ...item, status: nextStatus } : item));
+      safeSetItem('sc_feedback_inbox', JSON.stringify(next));
+      return next;
+    });
+    if (!isSuperAdmin || isOffline) return;
+    try {
+      const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+      if (hasAppAuthHeader(headers)) {
+        await fetch(`/api/feedback/${encodeURIComponent(feedbackId)}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ status: nextStatus })
+        });
+      }
+    } catch {}
+  }, [isSuperAdmin, isOffline]);
+
+  const openShareModal = useCallback((payload?: Partial<SharePayload>) => {
+    const resolved: SharePayload = {
+      mode: payload?.mode || 'app',
+      title: payload?.title || (payload?.mode === 'progress' ? 'Share My Learning Progress' : 'Invite Friends to Student Companion'),
+      headline: payload?.headline || (payload?.mode === 'progress' ? 'Milestone Progress Win!' : 'Learn Smarter with Student Companion'),
+      subtitle:
+        payload?.subtitle ||
+        (payload?.mode === 'progress'
+          ? 'Step-by-step progress in Nigerian Primary, JSS & SS learning'
+          : 'CBT practice, weekly notes, Foundation Reset catch-up, and Catch-Up Mentors'),
+      highlightStat: payload?.highlightStat,
+      customMessage: payload?.customMessage
+    };
+    setActiveSharePayload(resolved);
+    setIsShareModalOpen(true);
+  }, []);
+
+  const closeShareModal = useCallback(() => {
+    setIsShareModalOpen(false);
+  }, []);
 
   const signInWithPhonePin = useCallback(async (
     phone: string,
@@ -12510,7 +13124,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         claimGuestTrialWithPhonePin,
         signInWithPhonePin,
         requestPhonePinReset,
-        completePhonePinReset
+        completePhonePinReset,
+        foundationResetPlans,
+        activeFoundationPlan,
+        foundationCheckIns,
+        enterGuestFoundationReset,
+        saveFoundationResetPlan,
+        refreshFoundationResetData,
+        submitFoundationCheckIn,
+        updateTutorFoundationCuration,
+        feedbackInbox,
+        isContactFeedbackOpen,
+        contactFeedbackSource,
+        openContactFeedbackModal,
+        closeContactFeedbackModal,
+        submitUserFeedback,
+        refreshFeedbackInbox,
+        markFeedbackReviewed,
+        isShareModalOpen,
+        activeSharePayload,
+        openShareModal,
+        closeShareModal
       }}
     >
       {children}

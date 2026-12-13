@@ -33,7 +33,10 @@ import {
   KeyRound,
   Volume2,
   VolumeX,
-  Receipt
+  Receipt,
+  Target,
+  Share2,
+  MessageCircle
 } from 'lucide-react';
 import { NairaText } from '../../utils/currency';
 import { ParentCommunityForum } from './ParentCommunityForum';
@@ -47,8 +50,9 @@ import { VoiceBookingConciergeModal } from './VoiceBookingConciergeModal';
 import { SmartDispatchRadarModal } from '../tutors/SmartDispatchRadarModal';
 import { StudyPodsExplorerModal } from '../pods/StudyPodsExplorerModal';
 import { LocationConfirmationCard } from '../common/LocationConfirmationCard';
+import { FoundationResetWorkspace } from '../foundation/FoundationResetWorkspace';
 
-type ParentTab = 'overview' | 'kg_primary' | 'approvals' | 'community';
+type ParentTab = 'overview' | 'foundation_reset' | 'kg_primary' | 'approvals' | 'community';
 type DetailSheet = 'wallet' | 'exam-prep' | 'championship' | 'academic' | 'transactions' | null;
 
 export const ParentPortal: React.FC = () => {
@@ -79,7 +83,11 @@ export const ParentPortal: React.FC = () => {
     securityStatus,
     pinLockoutInfo,
     pendingPortalTab,
-    clearPendingPortalTab
+    clearPendingPortalTab,
+    foundationResetPlans,
+    foundationCheckIns,
+    openShareModal,
+    openContactFeedbackModal
   } = useApp();
 
   const [tutorChatSearch, setTutorChatSearch] = useState('');
@@ -634,7 +642,39 @@ export const ParentPortal: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound.tileTap();
+                  openShareModal({
+                    mode: 'progress',
+                    headline: `${wardName} is growing steadily on Student Companion!`,
+                    subtitle: `${wardVerifiedCount} verified lesson notes completed · ${(wardStudentProfile.xp ?? student.xp).toLocaleString()} XP earned.`,
+                    highlightStat: `${wardStudentProfile.streakDays || student.streakDays || 1}-Day Streak`,
+                    sourceContext: 'parent_portal_header'
+                  });
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#84E000]/15 hover:bg-[#84E000]/25 text-[#84E000] text-xs font-bold border border-[#84E000]/45 transition-all cursor-pointer active:scale-95"
+                title="Share Progress or App"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Share</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playSound.tileTap();
+                  openContactFeedbackModal('parent_portal');
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FF5B00]/15 hover:bg-[#FF5B00]/25 text-orange-200 text-xs font-bold border border-[#FF5B00]/45 transition-all cursor-pointer active:scale-95"
+                title="Contact, Suggestion or Feedback"
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-[#FF5B00]" />
+                <span className="hidden sm:inline">Feedback</span>
+              </button>
+
               {isAdmin && (
                 <button
                   type="button"
@@ -1080,6 +1120,118 @@ export const ParentPortal: React.FC = () => {
               </motion.div>
             </div>
 
+            {/* FOUNDATION RESET & CATCH-UP WINS SUMMARY CARD */}
+            {(() => {
+              const wardPlan =
+                foundationResetPlans.find(
+                  (p) =>
+                    (currentActiveWard && p.learnerId === currentActiveWard.studentId) ||
+                    p.learnerName.toLowerCase() === wardName.toLowerCase()
+                ) || foundationResetPlans[0];
+              const wardCheckIns = foundationCheckIns.filter(
+                (c) =>
+                  (wardPlan && c.planId === wardPlan.id) ||
+                  (currentActiveWard && c.learnerId === currentActiveWard.studentId)
+              );
+              const latestWin = wardCheckIns[0] || null;
+              const focusMilestone = wardPlan?.milestones?.find((m) => m.status === 'current_focus');
+              const completedMilestones =
+                wardPlan?.milestones?.filter((m) => m.status === 'completed').length || 0;
+
+              return (
+                <motion.div
+                  variants={tileVariants}
+                  className="rounded-3xl p-4 sm:p-5 bg-gradient-to-r from-[#13263B] via-[#172844] to-[#132920] border-2 border-[#84E000]/55 shadow-xl space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[10px] font-black uppercase tracking-wider bg-[#FF5B00] text-white px-2 py-0.5 rounded-lg">
+                          Foundation Reset · Catch-Up
+                        </span>
+                        <span className="text-[10px] font-black bg-[#84E000]/20 text-[#84E000] border border-[#84E000]/40 px-2 py-0.5 rounded-lg">
+                          No Termly Access Fee
+                        </span>
+                      </div>
+                      <h3 className="text-base font-black text-white tracking-tight">
+                        {wardPlan
+                          ? `${wardPlan.learnerName}'s Catch-Up Milestones & Wins`
+                          : `Help ${wardName} Rebuild Reading & Basic Maths Basics`}
+                      </h3>
+                      <p className="text-xs text-slate-300 leading-relaxed">
+                        {wardPlan
+                          ? `${wardPlan.readingLevel ? `Reading: ${wardPlan.readingLevel}` : ''}${
+                              wardPlan.readingLevel && wardPlan.mathsLevel ? ' · ' : ''
+                            }${
+                              wardPlan.mathsLevel ? `Maths: ${wardPlan.mathsLevel}` : ''
+                            } · ${completedMilestones} milestone${completedMilestones === 1 ? '' : 's'} completed`
+                          : 'Start a quick gap check, track 2–4 week targets, and book vetted Catch-Up Mentors (30-min, 1-hr, or 1-wk).'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {wardPlan && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound.tileTap();
+                            openShareModal({
+                              mode: 'progress',
+                              headline: `${wardPlan.learnerName} is making real Catch-Up progress!`,
+                              subtitle: latestWin
+                                ? `Tutor note: ${latestWin.gapAddressedNote}`
+                                : `Focus target: ${focusMilestone?.title || 'Foundational Reading & Maths'}`,
+                              highlightStat: `${completedMilestones} Milestone${completedMilestones === 1 ? '' : 's'} Won`,
+                              sourceContext: 'parent_foundation_card'
+                            });
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#84E000]/20 hover:bg-[#84E000]/30 border border-[#84E000]/50 text-[#84E000] text-xs font-black inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Share Win</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound.tileTap();
+                          setParentTab('foundation_reset');
+                        }}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#FF5B00] to-[#FF7A1A] text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-md"
+                      >
+                        <Target className="w-3.5 h-3.5" />
+                        <span>{wardPlan ? 'Open Catch-Up Plan' : 'Start Gap Check'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {(focusMilestone || latestWin) && (
+                    <div className="p-3 rounded-2xl bg-[#091224] border border-slate-800 space-y-1.5 text-xs">
+                      {focusMilestone && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#84E000]">
+                            Current Focus: {focusMilestone.title}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {focusMilestone.weekRange}
+                          </span>
+                        </div>
+                      )}
+                      {latestWin && (
+                        <p className="text-[11px] text-slate-200 leading-snug">
+                          <strong className="text-white">{latestWin.tutorName}:</strong>{' '}
+                          {latestWin.gapAddressedNote}{' '}
+                          <span className="text-[#FF5B00] font-semibold">
+                            Next target: {latestWin.nextTargetNote}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })()}
+
             {/* FULL-WIDTH BENTO TILE: RECENT WALLET TRANSACTIONS */}
             <motion.div
               variants={tileVariants}
@@ -1274,6 +1426,19 @@ export const ParentPortal: React.FC = () => {
               })()}
             </motion.div>
           </motion.div>
+        )}
+
+        {/* =====================================================================
+            FOUNDATION RESET & CATCH-UP MENTORS WORKSPACE
+           ===================================================================== */}
+        {parentTab === 'foundation_reset' && (
+          <div className="rounded-3xl overflow-hidden border border-slate-800 bg-[#081020]">
+            <FoundationResetWorkspace
+              defaultClassLevel={wardStudentProfile.classLevel || 'JSS 1'}
+              defaultLearnerName={wardName}
+              sourceContext="parent_portal_foundation"
+            />
+          </div>
         )}
 
         {/* =====================================================================
@@ -1606,6 +1771,7 @@ export const ParentPortal: React.FC = () => {
 
         {[
           { id: 'overview' as const, label: 'Overview', icon: LayoutDashboard, badge: 0 },
+          { id: 'foundation_reset' as const, label: 'Catch-Up', icon: Target, badge: 0 },
           { id: 'kg_primary' as const, label: 'KG & Primary', icon: BookOpen, badge: 0 },
           { id: 'approvals' as const, label: 'Approvals', icon: ShieldCheck, badge: totalPendingCount },
           { id: 'community' as const, label: 'Lounge', icon: MessageSquare, badge: 0 }

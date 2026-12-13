@@ -41,12 +41,16 @@ import {
   HelpCircle,
   FileText,
   School,
-  CheckCircle
+  CheckCircle,
+  Target,
+  Share2,
+  MessageCircle
 } from 'lucide-react';
 import { AspirantDashboard } from './aspirant/AspirantDashboard';
 import { OTAModulePausedCard, PausedBadge } from '../common/AppUpdateGate';
 import { SchoolMaterial } from '../../types';
 import { playSound } from '../../utils/audioSynthesis';
+import { isClassEligibleForFoundationReset } from '../../data/foundationResetData';
 import { motion, AnimatePresence } from 'motion/react';
 import { NairaText, NairaSign } from '../../utils/currency';
 import {
@@ -83,7 +87,11 @@ export const StudentDashboard: React.FC = () => {
     isSuperAdmin,
     refreshOTAStatus,
     isGuestSession,
-    openSaveProgressModal
+    openSaveProgressModal,
+    activeFoundationPlan,
+    foundationCheckIns,
+    openShareModal,
+    openContactFeedbackModal
   } = useApp();
 
   const [isLinkSchoolModalOpen, setIsLinkSchoolModalOpen] = useState(false);
@@ -585,6 +593,43 @@ export const StudentDashboard: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Share Progress & Contact/Feedback Action Strip */}
+        <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 relative z-10">
+          <span className="text-[11px] text-slate-300 font-medium">
+            Celebrate learning wins or tell us what you need
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                playSound.tileTap();
+                openShareModal({
+                  mode: 'progress',
+                  headline: `${displayName} (${student.classLevel}) reached ${student.xp.toLocaleString()} XP!`,
+                  subtitle: `Building a ${student.streakDays || 1}-day study streak as a ${rankProgress.currentRank} on Student Companion.`,
+                  highlightStat: `${rankProgress.currentRank} · ${verifiedNotesCount} Verified Notes`,
+                  sourceContext: 'student_dashboard_header'
+                });
+              }}
+              className="min-h-[34px] px-3 py-1 rounded-xl bg-[#84E000]/15 hover:bg-[#84E000]/25 border border-[#84E000]/45 text-[#84E000] text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share Progress</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playSound.tileTap();
+                openContactFeedbackModal('student_dashboard');
+              }}
+              className="min-h-[34px] px-3 py-1 rounded-xl bg-[#FF5B00]/15 hover:bg-[#FF5B00]/25 border border-[#FF5B00]/45 text-orange-200 text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-[#FF5B00]" />
+              <span>Feedback</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {!isGuestSession && <LocationConfirmationCard role="student" />}
@@ -696,6 +741,126 @@ export const StudentDashboard: React.FC = () => {
             </span>
           </div>
         </motion.div>
+
+        {/* FOUNDATION RESET (CATCH-UP) CARD FOR PRIMARY, JSS 1-3 & SS 1 */}
+        {isClassEligibleForFoundationReset(student.classLevel) && (() => {
+          const planCheckIns = foundationCheckIns.filter(
+            (c) =>
+              (activeFoundationPlan && c.planId === activeFoundationPlan.id) ||
+              (student.id && c.learnerId === student.id)
+          );
+          const latestCheckIn = planCheckIns[0] || null;
+          const activeMilestone = activeFoundationPlan?.milestones?.find(
+            (m) => m.status === 'current_focus'
+          );
+          const completedCount =
+            activeFoundationPlan?.milestones?.filter((m) => m.status === 'completed').length || 0;
+
+          return (
+            <motion.div
+              variants={tileVariants}
+              whileHover={{ scale: 1.015 }}
+              whileTap={{ scale: 0.985 }}
+              onClick={() => {
+                playSound.tileTap();
+                setActiveStudentTab('foundation-reset');
+              }}
+              className="relative overflow-hidden rounded-3xl p-5 bg-gradient-to-r from-[#0F233A] via-[#172B49] to-[#122620] border-2 border-[#84E000]/65 shadow-[0_12px_30px_rgba(132,224,0,0.18)] cursor-pointer select-none group space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3 relative z-10">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-[#FF5B00] text-white px-2 py-0.5 rounded-lg">
+                      Foundation Reset · Catch-Up
+                    </span>
+                    <span className="text-[10px] font-black bg-[#84E000]/20 text-[#84E000] border border-[#84E000]/40 px-2 py-0.5 rounded-lg">
+                      No Termly Fee
+                    </span>
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                    {activeFoundationPlan
+                      ? 'Your Catch-Up Plan & Milestone Wins'
+                      : 'Need a Fresh Start on Reading or Basic Maths?'}
+                  </h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {activeFoundationPlan
+                      ? `${
+                          activeFoundationPlan.readingLevel
+                            ? `Reading: ${activeFoundationPlan.readingLevel}`
+                            : ''
+                        }${
+                          activeFoundationPlan.readingLevel && activeFoundationPlan.mathsLevel
+                            ? ' · '
+                            : ''
+                        }${
+                          activeFoundationPlan.mathsLevel
+                            ? `Basic Maths: ${activeFoundationPlan.mathsLevel}`
+                            : ''
+                        } · ${completedCount} Milestone${completedCount === 1 ? '' : 's'} Completed`
+                      : 'Take a quick gap check, build short 2–4 week milestones, and practice simple steps that connect back to your classwork.'}
+                  </p>
+                </div>
+
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#FF5B00] to-[#84E000] flex items-center justify-center text-white shrink-0 shadow-lg">
+                  <Target className="w-6 h-6" />
+                </div>
+              </div>
+
+              {(activeMilestone || latestCheckIn) && (
+                <div className="p-3 rounded-2xl bg-[#091224]/90 border border-slate-700/80 space-y-1.5 text-xs relative z-10">
+                  {activeMilestone && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#84E000] font-black">
+                        Current Focus: {activeMilestone.title}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                        {activeMilestone.weekRange}
+                      </span>
+                    </div>
+                  )}
+                  {latestCheckIn && (
+                    <p className="text-[11px] text-slate-200 leading-snug">
+                      <strong className="text-white">{latestCheckIn.tutorName}:</strong>{' '}
+                      {latestCheckIn.gapAddressedNote}{' '}
+                      <span className="text-[#FF5B00] font-semibold">
+                        Next: {latestCheckIn.nextTargetNote}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-bold relative z-10">
+                <span className="text-[#84E000] flex items-center gap-1">
+                  <span>{activeFoundationPlan ? 'Open Milestones & Skill Cards' : 'Start Quick Gap Check'}</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                </span>
+                {activeFoundationPlan && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      playSound.tileTap();
+                      openShareModal({
+                        mode: 'progress',
+                        headline: `${displayName} is making strong catch-up progress in Foundation Reset!`,
+                        subtitle: latestCheckIn
+                          ? `Latest mentor win: ${latestCheckIn.gapAddressedNote}`
+                          : `Working on ${activeMilestone?.title || 'core Reading & Basic Maths skills'}.`,
+                        highlightStat: `${completedCount} Milestone${completedCount === 1 ? '' : 's'} Won`,
+                        sourceContext: 'student_foundation_card'
+                      });
+                    }}
+                    className="px-3 py-1 rounded-xl bg-[#84E000] hover:bg-[#9AF214] text-slate-950 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Share2 className="w-3 h-3" />
+                    <span>Share Win</span>
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          );
+        })()}
 
         {/* JSS SPECIAL TILE: BECE 10-YEAR PAST QUESTIONS ARCHIVE */}
         {(student.classLevel?.startsWith('JSS')) && (

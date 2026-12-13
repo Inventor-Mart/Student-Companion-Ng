@@ -17,7 +17,10 @@ import {
   Clock,
   LogIn,
   Bookmark,
-  ArrowRight
+  ArrowRight,
+  Target,
+  Share2,
+  MessageCircle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { BENIN_ZONES_CONFIG, getAllBeninZones, getZoneById } from '../../utils/zonePricing';
@@ -26,11 +29,12 @@ import { TutorDiscovery } from '../student/TutorDiscovery';
 import { VoiceBookingConciergeModal } from './VoiceBookingConciergeModal';
 import { SmartDispatchRadarModal } from '../tutors/SmartDispatchRadarModal';
 import { StudyPodsExplorerModal } from '../pods/StudyPodsExplorerModal';
+import { FoundationResetWorkspace } from '../foundation/FoundationResetWorkspace';
 import { playSound, triggerHaptic } from '../../utils/audioSynthesis';
 import { useBackHandler } from '../../lib/backNavigation';
 import type { KGPrimaryChild, SimpleLMSEntry } from '../../types';
 
-type PrimaryNurseryTab = 'live_class' | 'notes_homework' | 'attendance' | 'tutors_rates';
+type PrimaryNurseryTab = 'live_class' | 'notes_homework' | 'attendance' | 'tutors_rates' | 'foundation_reset';
 
 const EARLY_YEARS_CLASS_OPTIONS = [
   'Nursery 1',
@@ -52,7 +56,9 @@ export const PrimaryNurseryWorkspace: React.FC = () => {
     isGuestSession,
     tutorBookings,
     setCurrentScreen,
-    openSaveProgressModal
+    openSaveProgressModal,
+    openShareModal,
+    openContactFeedbackModal
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<PrimaryNurseryTab>('live_class');
@@ -242,6 +248,7 @@ export const PrimaryNurseryWorkspace: React.FC = () => {
 
   const tabs: Array<{ id: PrimaryNurseryTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'live_class', label: 'Live Class', icon: Video },
+    { id: 'foundation_reset', label: 'Foundation Reset', icon: Target },
     { id: 'notes_homework', label: 'Notes & Homework', icon: FileText },
     { id: 'attendance', label: 'Attendance', icon: CheckCircle2 },
     { id: 'tutors_rates', label: 'Tutors & Rates', icon: MapPin }
@@ -273,7 +280,33 @@ export const PrimaryNurseryWorkspace: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              playSound.tileTap();
+              openShareModal({ mode: 'app', sourceContext: 'primary_nursery_workspace' });
+            }}
+            aria-label="Share Student Companion"
+            title="Share App"
+            className="min-h-[40px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-[#84E000]/40 text-[#84E000] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Share</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound.tileTap();
+              openContactFeedbackModal('primary_nursery_workspace');
+            }}
+            aria-label="Contact or send feedback"
+            title="Contact & Feedback"
+            className="min-h-[40px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-[#FF5B00]/40 text-orange-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <MessageCircle className="w-3.5 h-3.5 text-[#FF5B00]" />
+            <span className="hidden md:inline">Feedback</span>
+          </button>
           {isGuestSession ? (
             <>
               <button
@@ -827,6 +860,14 @@ export const PrimaryNurseryWorkspace: React.FC = () => {
               </div>
             </section>
           </div>
+        )}
+
+        {activeTab === 'foundation_reset' && (
+          <FoundationResetWorkspace
+            defaultClassLevel={activeChild?.classLevel || 'Primary 3'}
+            defaultLearnerName={activeChild?.name || currentUserProfile?.parentData?.wardName}
+            sourceContext="primary_nursery_workspace"
+          />
         )}
       </div>
 

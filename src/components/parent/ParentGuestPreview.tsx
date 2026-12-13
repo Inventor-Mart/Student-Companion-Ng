@@ -8,15 +8,19 @@ import {
   CheckCircle2,
   Bookmark,
   Sparkles,
-  LogIn
+  LogIn,
+  Target,
+  Share2,
+  MessageCircle
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { BENIN_ZONES_CONFIG, getAllBeninZones } from '../../utils/zonePricing';
 import rateCardData from '../../config/rateCard.json';
 import { TutorDiscovery } from '../student/TutorDiscovery';
+import { FoundationResetWorkspace } from '../foundation/FoundationResetWorkspace';
 import { playSound, triggerHaptic } from '../../utils/audioSynthesis';
 
-type ParentBrowseTab = 'tutors' | 'zones_rates' | 'sample_preview';
+type ParentBrowseTab = 'tutors' | 'foundation_reset' | 'zones_rates' | 'sample_preview';
 
 const SAMPLE_QUIZ = [
   {
@@ -40,7 +44,13 @@ const SAMPLE_QUIZ = [
 ];
 
 export const ParentGuestPreview: React.FC = () => {
-  const { setCurrentScreen, openSaveProgressModal, registeredTutors } = useApp();
+  const {
+    setCurrentScreen,
+    openSaveProgressModal,
+    registeredTutors,
+    openShareModal,
+    openContactFeedbackModal
+  } = useApp();
   const [activeTab, setActiveTab] = useState<ParentBrowseTab>('tutors');
   const [zoneTierTab, setZoneTierTab] = useState<'COMMUNITY_ZONE' | 'STANDARD_URBAN'>('STANDARD_URBAN');
   const [sampleAnswers, setSampleAnswers] = useState<Record<number, number>>({});
@@ -76,24 +86,52 @@ export const ParentGuestPreview: React.FC = () => {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            playSound.tileTap();
-            openSaveProgressModal(
-              'Save your favourite tutors, track your child’s progress, and book lessons with just your Phone/WhatsApp and a 4-digit PIN.',
-              'parent'
-            );
-          }}
-          className="px-3.5 py-2 rounded-xl bg-[#84E000] hover:bg-[#A3E635] text-slate-950 text-xs font-black flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-        >
-          <Bookmark className="w-3.5 h-3.5" />
-          <span>Save / Sign In</span>
-        </button>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              playSound.tileTap();
+              openShareModal({ mode: 'app', sourceContext: 'parent_guest_preview' });
+            }}
+            aria-label="Share App"
+            title="Share App"
+            className="min-h-[38px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-[#84E000]/40 text-[#84E000] text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Share</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound.tileTap();
+              openContactFeedbackModal('parent_guest_preview');
+            }}
+            aria-label="Contact or Feedback"
+            title="Contact & Feedback"
+            className="min-h-[38px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-[#FF5B00]/40 text-orange-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <MessageCircle className="w-3.5 h-3.5 text-[#FF5B00]" />
+            <span className="hidden sm:inline">Feedback</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound.tileTap();
+              openSaveProgressModal(
+                'Save your favourite tutors, track your child’s progress, and book lessons with just your Phone/WhatsApp and a 4-digit PIN.',
+                'parent'
+              );
+            }}
+            className="px-3.5 py-2 rounded-xl bg-[#84E000] hover:bg-[#A3E635] text-slate-950 text-xs font-black flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            <span>Save / Sign In</span>
+          </button>
+        </div>
       </header>
 
       <div className="px-4 py-2.5 bg-[#0B1426] border-b border-slate-800/80 shrink-0">
-        <div className="max-w-3xl mx-auto grid grid-cols-3 gap-1.5 p-1 bg-[#060C18] rounded-2xl border border-slate-800">
+        <div className="max-w-4xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-[#060C18] rounded-2xl border border-slate-800">
           <button
             type="button"
             onClick={() => {
@@ -106,6 +144,21 @@ export const ParentGuestPreview: React.FC = () => {
           >
             <Users className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Tutors ({registeredTutors.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound.tileTap();
+              setActiveTab('foundation_reset');
+            }}
+            className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeTab === 'foundation_reset'
+                ? 'bg-gradient-to-r from-[#FF5B00] to-[#84E000] text-slate-950 font-black shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Target className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Foundation Reset</span>
           </button>
           <button
             type="button"
@@ -138,6 +191,9 @@ export const ParentGuestPreview: React.FC = () => {
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         {activeTab === 'tutors' && <TutorDiscovery />}
+        {activeTab === 'foundation_reset' && (
+          <FoundationResetWorkspace sourceContext="parent_guest_foundation" />
+        )}
 
         {activeTab === 'zones_rates' && (
           <div className="max-w-3xl mx-auto p-4 sm:p-5 space-y-5 pb-12">

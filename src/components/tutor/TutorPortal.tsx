@@ -30,13 +30,18 @@ import {
   Loader2,
   Radio,
   Sparkles,
-  MapPin
+  MapPin,
+  Target,
+  Share2,
+  MessageCircle,
+  BookOpen
 } from 'lucide-react';
 import { TutorDispatchInbox } from './TutorDispatchInbox';
 
 import { TutorSecurityVerificationModal } from '../auth/VerificationModals';
 import { NairaText, NairaSign, formatNaira } from '../../utils/currency';
-import { NigerianHighestEducation, TimetableSlot } from '../../types';
+import { FoundationLevel, FoundationSubject, NigerianHighestEducation, TimetableSlot } from '../../types';
+import { FOUNDATION_SKILL_CARDS } from '../../data/foundationResetData';
 import { playSound, toggleSoundMuted, getSoundMuted } from '../../utils/audioSynthesis';
 import { EditablePersonaAvatar } from '../common/EditablePersonaAvatar';
 import { SubjectMultiSelector } from '../common/SubjectMultiSelector';
@@ -70,7 +75,7 @@ import {
   splitStructuredAddress
 } from '../../utils/beninZoneMatcher';
 
-type TutorTab = 'overview' | 'dispatch' | 'sessions' | 'profile' | 'chat';
+type TutorTab = 'overview' | 'dispatch' | 'sessions' | 'foundation_reset' | 'profile' | 'chat';
 type TutorSheet = 'earnings' | 'profile-core' | 'profile-credentials' | 'profile-exams' | 'timetable' | null;
 
 export const TutorPortal: React.FC = () => {
@@ -90,7 +95,13 @@ export const TutorPortal: React.FC = () => {
     updateUserLocationProfile,
     updateUserAvatar,
     pendingPortalTab,
-    clearPendingPortalTab
+    clearPendingPortalTab,
+    foundationResetPlans,
+    foundationCheckIns,
+    refreshFoundationResetData,
+    submitFoundationCheckIn,
+    openShareModal,
+    openContactFeedbackModal
   } = useApp();
 
   const [avatarNotice, setAvatarNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -161,12 +172,40 @@ export const TutorPortal: React.FC = () => {
     if (!pendingPortalTab) return;
     if (pendingPortalTab.tab === 'tutor_overview') setActiveTab('overview');
     else if (pendingPortalTab.tab === 'tutor_sessions') setActiveTab('sessions');
+    else if (pendingPortalTab.tab === 'tutor_foundation_reset') setActiveTab('foundation_reset');
     else if (pendingPortalTab.tab === 'tutor_profile') setActiveTab('profile');
     else if (pendingPortalTab.tab === 'tutor_chat') setActiveTab('chat');
     if (pendingPortalTab.tab.startsWith('tutor_')) {
       clearPendingPortalTab();
     }
   }, [pendingPortalTab, clearPendingPortalTab]);
+
+  // Foundation Reset (Catch-Up) Check-In & Guide States
+  const [selectedFoundationTargetId, setSelectedFoundationTargetId] = useState<string>('');
+  const [guideTrackFilter, setGuideTrackFilter] = useState<'all' | FoundationSubject>('all');
+  const [expandedGuideCardId, setExpandedGuideCardId] = useState<string | null>(
+    FOUNDATION_SKILL_CARDS[0]?.id || null
+  );
+  const [checkInTrack, setCheckInTrack] = useState<FoundationSubject>('reading');
+  const [checkInFormat, setCheckInFormat] = useState<'online' | 'offline'>('online');
+  const [checkInOutcome, setCheckInOutcome] = useState<'kept_focus' | 'completed_advanced'>('completed_advanced');
+  const [checkInUpdatedLevel, setCheckInUpdatedLevel] = useState<'' | FoundationLevel>('');
+  const [gapAddressedNote, setGapAddressedNote] = useState<string>('');
+  const [nextTargetNote, setNextTargetNote] = useState<string>('');
+  const [isSubmittingCheckIn, setIsSubmittingCheckIn] = useState<boolean>(false);
+  const [checkInNotice, setCheckInNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    learnerName?: string;
+    milestoneTitle?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (activeTab === 'foundation_reset') {
+      void refreshFoundationResetData();
+    }
+  }, [activeTab, refreshFoundationResetData]);
+
   const [activeSheet, setActiveSheet] = useState<TutorSheet>(null);
   const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
 
@@ -736,17 +775,64 @@ export const TutorPortal: React.FC = () => {
                 <p className="text-xs text-slate-200 font-semibold mt-0.5 truncate">
                   {tutorSpecialization}
                 </p>
-                <span className="text-[10px] text-slate-400 block mt-0.5 truncate">
-                  {tutorQualification} · Registered Educator
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] text-slate-400">
+                    {tutorQualification} · Registered Educator
+                  </span>
+                  {tutorData?.foundationResetApproved && (
+                    <span className="text-[10px] font-black text-slate-950 bg-[#84CC16] px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
+                      <Target className="w-3 h-3" />
+                      <span>
+                        Catch-Up Mentor
+                        {Array.isArray(tutorData.foundationSubjects) && tutorData.foundationSubjects.length > 0
+                          ? ` (${tutorData.foundationSubjects
+                              .map(s => (s === 'reading' ? 'Reading' : 'Basic Maths'))
+                              .join(' & ')})`
+                          : ''}
+                      </span>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="text-right shrink-0 bg-[#0D1527]/90 border border-[#84CC16]/40 rounded-2xl px-3 py-1.5">
-              <span className="text-[10px] text-slate-400 block">Hourly Rate</span>
-              <span className="text-sm font-black font-mono tabular-nums text-[#84CC16]">
-                <NairaText amount={editHourlyRate} />
-              </span>
+            <div className="flex flex-col items-end gap-1.5 shrink-0">
+              <div className="text-right bg-[#0D1527]/90 border border-[#84CC16]/40 rounded-2xl px-3 py-1.5">
+                <span className="text-[10px] text-slate-400 block">Hourly Rate</span>
+                <span className="text-sm font-black font-mono tabular-nums text-[#84CC16]">
+                  <NairaText amount={editHourlyRate} />
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    openShareModal({
+                      mode: 'app',
+                      title: 'Share Student Companion',
+                      headline: `Learn with ${tutorName} on Student Companion`,
+                      subtitle: `${tutorSpecialization} · Foundation Reset Catch-Up & Nigerian Curriculum Tutoring`,
+                      highlightStat: tutorData?.foundationResetApproved ? 'Approved Catch-Up Mentor' : undefined
+                    });
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[#84CC16] text-[10px] font-black flex items-center gap-1 cursor-pointer active:scale-95"
+                >
+                  <Share2 className="w-3 h-3" />
+                  <span>Share</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound.tileTap();
+                    openContactFeedbackModal('tutor_portal');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FF5B00]/15 hover:bg-[#FF5B00]/25 border border-[#FF5B00]/45 text-orange-200 text-[10px] font-black flex items-center gap-1 cursor-pointer active:scale-95"
+                >
+                  <MessageCircle className="w-3 h-3" />
+                  <span>Feedback</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1116,6 +1202,43 @@ export const TutorPortal: React.FC = () => {
               </motion.div>
             </div>
 
+            {/* FULL-WIDTH BENTO TILE: FOUNDATION RESET & CATCH-UP CHECK-INS */}
+            <motion.div
+              variants={tileVariants}
+              whileHover={{ scale: 1.015 }}
+              whileTap={{ scale: 0.985 }}
+              onClick={() => {
+                playSound.tileTap();
+                setActiveTab('foundation_reset');
+              }}
+              className="rounded-3xl p-4 bg-gradient-to-br from-[#19284C] via-[#14203D] to-[#1D1A2B] border-2 border-[#FF5B00]/65 hover:border-[#84CC16] shadow-[0_12px_28px_rgba(255,91,0,0.2)] cursor-pointer select-none group"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FF5B00] to-[#FF8A00] text-white flex items-center justify-center shadow-lg shrink-0">
+                    <Target className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-sm font-black text-white tracking-tight">
+                        Foundation Reset &amp; Catch-Up Check-Ins
+                      </h3>
+                      <span className="text-[10px] font-black text-slate-950 bg-[#84CC16] px-2 py-0.5 rounded-lg">
+                        3-Step Guide + Skill Cards
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-200 mt-0.5 truncate">
+                      {foundationResetPlans.length > 0
+                        ? `${foundationResetPlans.length} active catch-up plan(s) · ${foundationCheckIns.length} check-in log(s)`
+                        : 'Log post-session gaps addressed, mark milestone wins & use ready 3-step lesson guides'}
+                    </p>
+                  </div>
+                </div>
+
+                <ArrowRight className="w-5 h-5 text-[#84CC16] group-hover:translate-x-1 transition-transform shrink-0" />
+              </div>
+            </motion.div>
+
             {/* FULL-WIDTH BENTO TILE: MASKED CHAT PREVIEW */}
             <motion.div
               variants={tileVariants}
@@ -1404,6 +1527,650 @@ export const TutorPortal: React.FC = () => {
             )}
           </motion.div>
         )}
+
+        {/* =====================================================================
+            TAB: FOUNDATION RESET (CATCH-UP MENTOR HUB, 3-STEP GUIDE & CHECK-INS)
+           ===================================================================== */}
+        {activeTab === 'foundation_reset' && (() => {
+          const catchUpBookings = myBookings.filter(b =>
+            /foundation|catch-up|reading|literacy|numeracy|basic maths/i.test(`${b.subject} ${b.topic}`)
+          );
+          const learnerTargets = [
+            ...foundationResetPlans.map(plan => ({
+              id: plan.id,
+              kind: 'plan' as const,
+              planId: plan.id,
+              learnerId: plan.learnerId,
+              parentId: plan.parentId,
+              learnerName: plan.learnerName,
+              schoolClass: plan.schoolClass,
+              readingLevel: plan.readingLevel,
+              mathsLevel: plan.mathsLevel,
+              currentMilestone:
+                plan.milestones.find(m => m.status === 'current_focus') || plan.milestones[0],
+              completedCount: plan.milestones.filter(m => m.status === 'completed').length,
+              totalCount: plan.milestones.length,
+              plan
+            })),
+            ...catchUpBookings
+              .filter(b => !foundationResetPlans.some(p => p.learnerId === b.studentId))
+              .map(b => ({
+                id: `booking_${b.id}`,
+                kind: 'booking' as const,
+                planId: b.id,
+                learnerId: b.studentId,
+                parentId: b.parentId,
+                learnerName: b.studentName,
+                schoolClass: 'Catch-Up Booking',
+                readingLevel: undefined,
+                mathsLevel: undefined,
+                currentMilestone: undefined,
+                completedCount: 0,
+                totalCount: 0,
+                booking: b
+              }))
+          ];
+
+          const activeTarget =
+            learnerTargets.find(t => t.id === selectedFoundationTargetId) || learnerTargets[0] || null;
+
+          const filteredSkillCards = FOUNDATION_SKILL_CARDS.filter(
+            card => guideTrackFilter === 'all' || card.track === guideTrackFilter
+          );
+
+          const myRecentCheckIns = foundationCheckIns.filter(
+            chk => !activeTarget || chk.planId === activeTarget.planId || chk.learnerName === activeTarget.learnerName
+          );
+
+          const handleSubmitCatchUpCheckIn = async (e: React.FormEvent) => {
+            e.preventDefault();
+            if (!activeTarget) return;
+            if (!gapAddressedNote.trim() || !nextTargetNote.trim()) {
+              playSound.buzz();
+              setCheckInNotice({
+                type: 'error',
+                text: 'Please write both what gap was addressed and the next short target in plain language.'
+              });
+              return;
+            }
+            setIsSubmittingCheckIn(true);
+            setCheckInNotice(null);
+            try {
+              const res = await submitFoundationCheckIn({
+                planId: activeTarget.planId,
+                learnerId: activeTarget.learnerId,
+                parentId: activeTarget.parentId,
+                learnerName: activeTarget.learnerName,
+                bookingId: activeTarget.kind === 'booking' ? activeTarget.planId : undefined,
+                milestoneId: activeTarget.currentMilestone?.id,
+                milestoneTitle: activeTarget.currentMilestone?.title,
+                milestoneOutcome: checkInOutcome,
+                track: checkInTrack,
+                updatedLevel: checkInUpdatedLevel || undefined,
+                gapAddressedNote: gapAddressedNote.trim(),
+                nextTargetNote: nextTargetNote.trim(),
+                sessionFormat: checkInFormat
+              });
+              if (res.success) {
+                playSound.levelUp();
+                setCheckInNotice({
+                  type: 'success',
+                  text:
+                    checkInOutcome === 'completed_advanced'
+                      ? `Check-in saved! ${activeTarget.learnerName}'s milestone was marked Completed and the next target is now live for the student and parent.`
+                      : `Check-in saved! ${activeTarget.learnerName}'s weekly note is now visible to the parent and learner.`,
+                  learnerName: activeTarget.learnerName,
+                  milestoneTitle: activeTarget.currentMilestone?.title || nextTargetNote.trim()
+                });
+                setGapAddressedNote('');
+                setNextTargetNote('');
+                setCheckInUpdatedLevel('');
+              } else {
+                playSound.buzz();
+                setCheckInNotice({
+                  type: 'error',
+                  text: res.error || 'Could not save check-in right now.'
+                });
+              }
+            } finally {
+              setIsSubmittingCheckIn(false);
+            }
+          };
+
+          return (
+            <motion.div
+              key="tutor-foundation-reset-tab"
+              variants={containerVariants}
+              initial="hidden"
+              animate="visible"
+              className="space-y-4"
+            >
+              {/* Bright Header Card */}
+              <motion.div
+                variants={tileVariants}
+                className="rounded-3xl p-4 sm:p-5 bg-gradient-to-br from-[#192A50] via-[#13203E] to-[#231510] border-2 border-[#FF5B00]/65 shadow-[0_14px_32px_rgba(255,91,0,0.22)] space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-xl bg-[#84CC16] text-slate-950">
+                      <Target className="w-3.5 h-3.5" />
+                      <span>Foundation Reset · Catch-Up Mentor Hub</span>
+                    </div>
+                    <h3 className="text-base sm:text-lg font-black text-white mt-2">
+                      3-Step Session Guide, Skill Cards &amp; Milestone Check-Ins
+                    </h3>
+                    <p className="text-xs text-slate-200 mt-1 max-w-2xl leading-relaxed">
+                      Help Primary, JSS 1–3, and SS 1 learners rebuild missed Reading &amp; Basic Maths rules simply—then connect each lesson back to school classwork.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound.tileTap();
+                        openShareModal({
+                          mode: 'app',
+                          title: 'Invite Families to Foundation Reset',
+                          headline: 'Foundation Reset Catch-Up on Student Companion',
+                          subtitle: 'Quick diagnostic gap check, clear milestones & Catch-Up Mentors in Reading and Basic Maths.'
+                        });
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#84CC16] hover:bg-[#A3E635] text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share Programme</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Simple 3-Step Teaching Structure Banner */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-white/10">
+                  <div className="rounded-2xl p-3 bg-[#0D1527]/90 border border-[#FF5B00]/45">
+                    <span className="text-[10px] font-black text-[#FF5B00] uppercase">Step A · Check</span>
+                    <p className="text-xs text-slate-200 mt-1 font-semibold">
+                      Spot the exact rule or step where the learner gets stuck—no rushing.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl p-3 bg-[#0D1527]/90 border border-[#84CC16]/45">
+                    <span className="text-[10px] font-black text-[#84CC16] uppercase">Step B · Rebuild</span>
+                    <p className="text-xs text-slate-200 mt-1 font-semibold">
+                      Teach the missing rule in plain words with 2–3 quick warm-up wins.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl p-3 bg-[#0D1527]/90 border border-sky-400/45">
+                    <span className="text-[10px] font-black text-sky-300 uppercase">Step C · Connect</span>
+                    <p className="text-xs text-slate-200 mt-1 font-semibold">
+                      Link that skill right back to this week’s school classwork or homework.
+                    </p>
+                  </div>
+                </div>
+              </motion.div>
+
+              {checkInNotice && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className={`rounded-2xl p-3.5 border-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    checkInNotice.type === 'success'
+                      ? 'bg-[#132920] border-[#84CC16] text-emerald-100'
+                      : 'bg-rose-950/80 border-rose-500 text-rose-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold min-w-0">
+                    {checkInNotice.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#84CC16] shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    )}
+                    <span>{checkInNotice.text}</span>
+                  </div>
+                  {checkInNotice.type === 'success' && checkInNotice.learnerName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound.tileTap();
+                        openShareModal({
+                          mode: 'progress',
+                          title: 'Share Catch-Up Win',
+                          headline: `${checkInNotice.learnerName} completed a Catch-Up Milestone!`,
+                          subtitle: checkInNotice.milestoneTitle || 'Steady Foundation Reset progress in Reading & Basic Maths.',
+                          highlightStat: 'Milestone Win Logged'
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#84CC16] text-slate-950 font-black text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share Win</span>
+                    </button>
+                  )}
+                </motion.div>
+              )}
+
+              {/* Active Foundation Reset Learners + Check-In Form */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Left Column: Active Learners */}
+                <motion.div
+                  variants={tileVariants}
+                  className="lg:col-span-5 bg-[#14203D] border-2 border-slate-700/80 rounded-3xl p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-black text-white">Active Catch-Up Learners</h4>
+                    <span className="text-[11px] font-mono font-black text-[#84CC16] bg-[#0D1527] px-2.5 py-0.5 rounded-lg border border-[#84CC16]/40">
+                      {learnerTargets.length} Ready
+                    </span>
+                  </div>
+
+                  {learnerTargets.length === 0 ? (
+                    <div className="rounded-2xl p-5 bg-[#0D1527] border border-slate-800 text-center space-y-2">
+                      <Target className="w-7 h-7 text-[#FF5B00] mx-auto" />
+                      <p className="text-xs font-black text-white">No Catch-Up Learners Assigned Yet</p>
+                      <p className="text-[11px] text-slate-300 leading-relaxed">
+                        Once parents or students save a Foundation Reset plan or book you under Catch-Up Mentors, their milestones and check-ins appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                      {learnerTargets.map(target => {
+                        const isSelected = activeTarget?.id === target.id;
+                        return (
+                          <button
+                            key={target.id}
+                            type="button"
+                            onClick={() => {
+                              playSound.tileTap();
+                              setSelectedFoundationTargetId(target.id);
+                              if (target.currentMilestone?.track) {
+                                setCheckInTrack(target.currentMilestone.track);
+                              }
+                            }}
+                            className={`w-full text-left rounded-2xl p-3 border-2 transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-gradient-to-br from-[#1C3326] to-[#12213C] border-[#84CC16] shadow-lg'
+                                : 'bg-[#0D1527] border-slate-800 hover:border-[#FF5B00]/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-black text-white">{target.learnerName}</span>
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-[#FF5B00]/20 text-orange-200 border border-[#FF5B00]/40">
+                                {target.schoolClass}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px]">
+                              {target.readingLevel && (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-900 text-[#84CC16] font-bold border border-[#84CC16]/35">
+                                  Reading: {target.readingLevel}
+                                </span>
+                              )}
+                              {target.mathsLevel && (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-900 text-sky-300 font-bold border border-sky-500/35">
+                                  Maths: {target.mathsLevel}
+                                </span>
+                              )}
+                              {target.totalCount > 0 && (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-900 text-slate-300 font-mono">
+                                  {target.completedCount}/{target.totalCount} Done
+                                </span>
+                              )}
+                            </div>
+                            {target.currentMilestone && (
+                              <p className="text-[11px] text-slate-300 mt-1.5 line-clamp-1">
+                                Current Focus: <strong className="text-white">{target.currentMilestone.title}</strong>
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </motion.div>
+
+                {/* Right Column: Post-Session / Weekly Check-In Logger */}
+                <motion.div
+                  variants={tileVariants}
+                  className="lg:col-span-7 bg-[#14203D] border-2 border-[#84CC16]/50 rounded-3xl p-4 space-y-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-black text-white">
+                        Post-Session / Weekly Check-In
+                      </h4>
+                      <p className="text-[11px] text-slate-300">
+                        {activeTarget
+                          ? `Logging progress for ${activeTarget.learnerName} (${activeTarget.schoolClass})`
+                          : 'Select an active learner on the left to log a session win'}
+                      </p>
+                    </div>
+                    {activeTarget?.currentMilestone && (
+                      <span className="text-[10px] font-black px-2.5 py-1 rounded-xl bg-[#FF5B00]/20 text-orange-200 border border-[#FF5B00]/45">
+                        Focus: {activeTarget.currentMilestone.title}
+                      </span>
+                    )}
+                  </div>
+
+                  <form onSubmit={handleSubmitCatchUpCheckIn} className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="text-[10px] font-black uppercase text-slate-300 block mb-1">
+                          Track Taught
+                        </label>
+                        <select
+                          value={checkInTrack}
+                          onChange={e => setCheckInTrack(e.target.value as FoundationSubject)}
+                          className="w-full min-h-[42px] bg-[#0D1527] border border-slate-700 focus:border-[#84CC16] rounded-xl px-3 text-xs text-white focus:outline-none"
+                        >
+                          <option value="reading">Reading &amp; Literacy</option>
+                          <option value="maths">Basic Maths &amp; Algebra</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black uppercase text-slate-300 block mb-1">
+                          Session Format
+                        </label>
+                        <select
+                          value={checkInFormat}
+                          onChange={e => setCheckInFormat(e.target.value as 'online' | 'offline')}
+                          className="w-full min-h-[42px] bg-[#0D1527] border border-slate-700 focus:border-[#84CC16] rounded-xl px-3 text-xs text-white focus:outline-none"
+                        >
+                          <option value="online">Online Live Session</option>
+                          <option value="offline">Nearby / In-Person</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black uppercase text-slate-300 block mb-1">
+                          Updated Level (Optional)
+                        </label>
+                        <select
+                          value={checkInUpdatedLevel}
+                          onChange={e => setCheckInUpdatedLevel(e.target.value as '' | FoundationLevel)}
+                          className="w-full min-h-[42px] bg-[#0D1527] border border-slate-700 focus:border-[#84CC16] rounded-xl px-3 text-xs text-white focus:outline-none"
+                        >
+                          <option value="">Keep Current Level</option>
+                          <option value="Level 1">Level 1 (Core Reset)</option>
+                          <option value="Level 2">Level 2 (Bridge Builder)</option>
+                          <option value="Level 3">Level 3 (Class Ready)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-300 block mb-1.5">
+                        Milestone Status After This Session
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound.tileTap();
+                            setCheckInOutcome('completed_advanced');
+                          }}
+                          className={`min-h-[44px] px-3 py-2 rounded-xl border-2 text-left text-xs font-black cursor-pointer flex items-center gap-2 transition-all ${
+                            checkInOutcome === 'completed_advanced'
+                              ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#84CC16]'
+                              : 'bg-[#0D1527] border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>Completed &amp; Advance Next Up</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound.tileTap();
+                            setCheckInOutcome('kept_focus');
+                          }}
+                          className={`min-h-[44px] px-3 py-2 rounded-xl border-2 text-left text-xs font-black cursor-pointer flex items-center gap-2 transition-all ${
+                            checkInOutcome === 'kept_focus'
+                              ? 'bg-[#FF5B00]/20 border-[#FF5B00] text-orange-200'
+                              : 'bg-[#0D1527] border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <Clock className="w-4 h-4 shrink-0" />
+                          <span>Keep Current Focus (More Practice)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-300 block mb-1">
+                        What Gap Was Addressed? (Plain Words for Parent &amp; Learner)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={gapAddressedNote}
+                        onChange={e => setGapAddressedNote(e.target.value)}
+                        placeholder="e.g. Practised borrowing across zeros in subtraction and linked it to 2-digit money change sums."
+                        className="w-full bg-[#0D1527] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl p-2.5 text-xs text-white placeholder-slate-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-300 block mb-1">
+                        Next Short Target
+                      </label>
+                      <input
+                        type="text"
+                        value={nextTargetNote}
+                        onChange={e => setNextTargetNote(e.target.value)}
+                        placeholder="e.g. Solve 5 mixed fraction addition sums cleanly before Thursday's class."
+                        className="w-full min-h-[42px] bg-[#0D1527] border-2 border-slate-700 focus:border-[#84CC16] rounded-xl px-3 text-xs text-white placeholder-slate-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={!activeTarget || isSubmittingCheckIn}
+                      className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-[#84CC16] to-[#A3E635] hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      {isSubmittingCheckIn ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Saving Check-In...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-4 h-4" />
+                          <span>Save Check-In &amp; Update Parent Progress</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                </motion.div>
+              </div>
+
+              {/* Ready Skill Cards & 3-Step Teaching Guides */}
+              <motion.div
+                variants={tileVariants}
+                className="bg-[#14203D] border-2 border-slate-700/80 rounded-3xl p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-[#FF5B00]" />
+                    <h4 className="text-sm font-black text-white">
+                      Ready Foundation Skill Cards &amp; 3-Step Guides
+                    </h4>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'All Skills' },
+                        { id: 'reading', label: 'Reading' },
+                        { id: 'maths', label: 'Basic Maths' }
+                      ] as const
+                    ).map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          playSound.tileTap();
+                          setGuideTrackFilter(tab.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black cursor-pointer transition-colors ${
+                          guideTrackFilter === tab.id
+                            ? 'bg-[#FF5B00] text-white'
+                            : 'bg-[#0D1527] text-slate-300 border border-slate-700 hover:border-[#84CC16]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {filteredSkillCards.map(card => {
+                    const isOpen = expandedGuideCardId === card.id;
+                    return (
+                      <div
+                        key={card.id}
+                        className={`rounded-2xl border transition-all ${
+                          isOpen
+                            ? 'bg-[#0D1527] border-[#84CC16]/70'
+                            : 'bg-[#0D1527]/70 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound.tileTap();
+                            setExpandedGuideCardId(isOpen ? null : card.id);
+                          }}
+                          className="w-full p-3 text-left flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
+                                  card.track === 'reading'
+                                    ? 'bg-[#FF5B00]/20 text-orange-200 border border-[#FF5B00]/45'
+                                    : 'bg-[#84CC16]/20 text-[#84CC16] border border-[#84CC16]/45'
+                                }`}
+                              >
+                                {card.track === 'reading' ? 'Reading' : 'Basic Maths'} · {card.level}
+                              </span>
+                              <span className="text-xs font-black text-white">{card.title}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-300 mt-1 line-clamp-1">{card.shortGoal}</p>
+                          </div>
+                          <ArrowRight
+                            className={`w-4 h-4 text-[#84CC16] shrink-0 transition-transform ${
+                              isOpen ? 'rotate-90' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {isOpen && (
+                          <div className="px-3 pb-3 pt-2 border-t border-slate-800 space-y-2.5 text-xs">
+                            <div className="rounded-xl p-2.5 bg-[#14203D] border border-slate-700">
+                              <span className="text-[10px] font-black uppercase text-[#84CC16] block">
+                                Simple Rule to Teach
+                              </span>
+                              <p className="text-slate-200 mt-0.5 leading-relaxed">{card.simpleRule}</p>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                              <div className="rounded-xl p-2.5 bg-[#191511] border border-[#FF5B00]/35">
+                                <span className="text-[10px] font-black text-[#FF5B00] uppercase block">
+                                  (a) Check Stuck Spot
+                                </span>
+                                <p className="text-[11px] text-slate-200 mt-0.5 leading-relaxed">
+                                  {card.threeStepGuide.stepACheck}
+                                </p>
+                              </div>
+                              <div className="rounded-xl p-2.5 bg-[#102119] border border-[#84CC16]/35">
+                                <span className="text-[10px] font-black text-[#84CC16] uppercase block">
+                                  (b) Rebuild Rule Simply
+                                </span>
+                                <p className="text-[11px] text-slate-200 mt-0.5 leading-relaxed">
+                                  {card.threeStepGuide.stepBRebuild}
+                                </p>
+                              </div>
+                              <div className="rounded-xl p-2.5 bg-[#0F1B2E] border border-sky-500/35">
+                                <span className="text-[10px] font-black text-sky-300 uppercase block">
+                                  (c) Connect to Classwork
+                                </span>
+                                <p className="text-[11px] text-slate-200 mt-0.5 leading-relaxed">
+                                  {card.threeStepGuide.stepCConnect}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </motion.div>
+
+              {/* Recent Logged Check-Ins */}
+              {myRecentCheckIns.length > 0 && (
+                <motion.div
+                  variants={tileVariants}
+                  className="bg-[#14203D] border border-slate-700 rounded-3xl p-4 space-y-2.5"
+                >
+                  <h4 className="text-xs font-black uppercase tracking-wider text-[#84CC16]">
+                    Recent Check-Ins Logged ({myRecentCheckIns.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {myRecentCheckIns.slice(0, 6).map(chk => (
+                      <div
+                        key={chk.id}
+                        className="rounded-2xl p-3 bg-[#0D1527] border border-slate-800 flex flex-wrap items-start justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-black text-white">{chk.learnerName}</span>
+                            <span
+                              className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
+                                chk.milestoneOutcome === 'completed_advanced'
+                                  ? 'bg-[#84CC16]/20 text-[#84CC16]'
+                                  : 'bg-[#FF5B00]/20 text-orange-200'
+                              }`}
+                            >
+                              {chk.milestoneOutcome === 'completed_advanced'
+                                ? 'Milestone Completed'
+                                : 'Continued Focus'}
+                            </span>
+                            {chk.updatedLevel && (
+                              <span className="text-[10px] font-mono text-sky-300">{chk.updatedLevel}</span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-300">
+                            <strong className="text-slate-100">Gap addressed:</strong> {chk.gapAddressedNote}
+                          </p>
+                          <p className="text-[11px] text-[#84CC16]">
+                            <strong>Next target:</strong> {chk.nextTargetNote}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound.tileTap();
+                            openShareModal({
+                              mode: 'progress',
+                              title: 'Share Catch-Up Progress',
+                              headline: `${chk.learnerName} made steady Catch-Up progress!`,
+                              subtitle: chk.gapAddressedNote,
+                              highlightStat:
+                                chk.milestoneOutcome === 'completed_advanced'
+                                  ? 'Milestone Completed'
+                                  : 'Session Win'
+                            });
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-[#84CC16]/40 text-[#84CC16] text-[10px] font-black flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Share2 className="w-3 h-3" />
+                          <span>Share</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </motion.div>
+          );
+        })()}
 
         {/* =====================================================================
             TAB 3: MARKETPLACE PROFILE (Bento Summary Cards + Tap-to-Open Editors)
@@ -1789,8 +2556,9 @@ export const TutorPortal: React.FC = () => {
 
         {[
           { id: 'overview' as const, label: 'Overview', icon: LayoutDashboard, badge: 0 },
-          { id: 'dispatch' as const, label: 'Nearby Radar', icon: Radio, badge: 1 },
+          { id: 'dispatch' as const, label: 'Radar', icon: Radio, badge: 1 },
           { id: 'sessions' as const, label: 'Sessions', icon: Calendar, badge: myBookings.length },
+          { id: 'foundation_reset' as const, label: 'Catch-Up', icon: Target, badge: foundationResetPlans.length },
           { id: 'profile' as const, label: 'Profile', icon: UserCog, badge: 0 },
           { id: 'chat' as const, label: 'Chat', icon: MessageSquare, badge: 0 }
         ].map(tab => {

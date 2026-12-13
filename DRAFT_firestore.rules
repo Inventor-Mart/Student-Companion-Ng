@@ -1078,6 +1078,7 @@ service cloud.firestore {
                'degrees', 'certifications', 'examSpecializations', 'curriculumHighlights',
                'totalLessonsDelivered', 'completionRate', 'timetable', 'gender',
                'zoneId', 'zoneTier', 'zoneName', 'corridor', 'supportsKGPrimary',
+               'foundationResetApproved', 'foundationSubjects',
                'status', 'updatedAt'
              ]) &&
              data.id is string && isValidId(data.id) &&
@@ -1110,6 +1111,13 @@ service cloud.firestore {
              (!('zoneName' in data) || data.zoneName == null || (data.zoneName is string && data.zoneName.size() <= 150)) &&
              (!('corridor' in data) || data.corridor == null || (data.corridor is string && data.corridor.size() <= 150)) &&
              (!('supportsKGPrimary' in data) || data.supportsKGPrimary is bool) &&
+             (!('foundationResetApproved' in data) || data.foundationResetApproved is bool) &&
+             (!('foundationSubjects' in data) || (
+               data.foundationSubjects is list &&
+               data.foundationSubjects.size() <= 2 &&
+               (data.foundationSubjects.size() == 0 || data.foundationSubjects[0] in ['reading', 'maths']) &&
+               (data.foundationSubjects.size() < 2 || data.foundationSubjects[1] in ['reading', 'maths'])
+             )) &&
              data.status in ['active', 'hidden'] &&
              data.updatedAt is string && data.updatedAt.size() <= 60;
     }
@@ -1125,6 +1133,89 @@ service cloud.firestore {
              data.hiddenSubjects is list && data.hiddenSubjects.size() <= 30 &&
              (data.hiddenSubjects.size() == 0 || data.hiddenSubjects[0] is string) &&
              data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidFoundationResetPlan(data) {
+      return data.keys().hasAll([
+               'id', 'ownerId', 'learnerName', 'schoolClass', 'band',
+               'selectedTrack', 'diagnosticMode', 'milestones', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'ownerId', 'learnerId', 'parentId', 'learnerName', 'schoolClass',
+               'band', 'selectedTrack', 'diagnosticMode', 'readingLevel', 'mathsLevel',
+               'readingScore', 'readingTotal', 'mathsScore', 'mathsTotal',
+               'milestones', 'assignedTutorIds', 'preferredSessionMode', 'preferredDuration',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && isValidId(data.id) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             (!('learnerId' in data) || data.learnerId == null || (data.learnerId is string && isValidId(data.learnerId))) &&
+             (!('parentId' in data) || data.parentId == null || (data.parentId is string && isValidId(data.parentId))) &&
+             data.learnerName is string && data.learnerName.size() >= 1 && data.learnerName.size() <= 100 &&
+             data.schoolClass is string && data.schoolClass.size() >= 1 && data.schoolClass.size() <= 40 &&
+             data.band in ['primary', 'jss', 'ss1'] &&
+             data.selectedTrack in ['reading', 'maths', 'both'] &&
+             data.diagnosticMode in ['self_check', 'during_first_session'] &&
+             (!('readingLevel' in data) || data.readingLevel == null || data.readingLevel in ['Level 1', 'Level 2', 'Level 3']) &&
+             (!('mathsLevel' in data) || data.mathsLevel == null || data.mathsLevel in ['Level 1', 'Level 2', 'Level 3']) &&
+             (!('readingScore' in data) || (data.readingScore is number && data.readingScore >= 0 && data.readingScore <= 50)) &&
+             (!('readingTotal' in data) || (data.readingTotal is number && data.readingTotal >= 0 && data.readingTotal <= 50)) &&
+             (!('mathsScore' in data) || (data.mathsScore is number && data.mathsScore >= 0 && data.mathsScore <= 50)) &&
+             (!('mathsTotal' in data) || (data.mathsTotal is number && data.mathsTotal >= 0 && data.mathsTotal <= 50)) &&
+             data.milestones is list && data.milestones.size() <= 12 && (data.milestones.size() == 0 || data.milestones[0] is map) &&
+             (!('assignedTutorIds' in data) || (data.assignedTutorIds is list && data.assignedTutorIds.size() <= 10 && (data.assignedTutorIds.size() == 0 || data.assignedTutorIds[0] is string))) &&
+             (!('preferredSessionMode' in data) || data.preferredSessionMode == null || data.preferredSessionMode in ['online', 'offline']) &&
+             (!('preferredDuration' in data) || data.preferredDuration == null || data.preferredDuration in ['30_min', '1_hr', '1_wk']) &&
+             data.createdAt is string && data.createdAt.size() <= 50 &&
+             data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidFoundationCheckIn(data) {
+      return data.keys().hasAll([
+               'id', 'planId', 'learnerName', 'tutorId', 'tutorName',
+               'milestoneOutcome', 'gapAddressedNote', 'nextTargetNote', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'planId', 'learnerId', 'parentId', 'learnerName', 'tutorId',
+               'tutorName', 'bookingId', 'milestoneId', 'milestoneTitle',
+               'milestoneOutcome', 'track', 'updatedLevel', 'gapAddressedNote',
+               'nextTargetNote', 'sessionFormat', 'createdAt'
+             ]) &&
+             data.id is string && isValidId(data.id) &&
+             data.planId is string && isValidId(data.planId) &&
+             (!('learnerId' in data) || data.learnerId == null || (data.learnerId is string && isValidId(data.learnerId))) &&
+             (!('parentId' in data) || data.parentId == null || (data.parentId is string && isValidId(data.parentId))) &&
+             data.learnerName is string && data.learnerName.size() >= 1 && data.learnerName.size() <= 100 &&
+             data.tutorId is string && isValidId(data.tutorId) &&
+             data.tutorName is string && data.tutorName.size() >= 1 && data.tutorName.size() <= 120 &&
+             (!('bookingId' in data) || data.bookingId == null || (data.bookingId is string && data.bookingId.size() <= 128)) &&
+             (!('milestoneId' in data) || data.milestoneId == null || (data.milestoneId is string && data.milestoneId.size() <= 128)) &&
+             (!('milestoneTitle' in data) || data.milestoneTitle == null || (data.milestoneTitle is string && data.milestoneTitle.size() <= 160)) &&
+             data.milestoneOutcome in ['kept_focus', 'completed_advanced'] &&
+             (!('track' in data) || data.track == null || data.track in ['reading', 'maths']) &&
+             (!('updatedLevel' in data) || data.updatedLevel == null || data.updatedLevel in ['Level 1', 'Level 2', 'Level 3']) &&
+             data.gapAddressedNote is string && data.gapAddressedNote.size() >= 2 && data.gapAddressedNote.size() <= 800 &&
+             data.nextTargetNote is string && data.nextTargetNote.size() >= 2 && data.nextTargetNote.size() <= 500 &&
+             (!('sessionFormat' in data) || data.sessionFormat == null || data.sessionFormat in ['online', 'offline']) &&
+             data.createdAt is string && data.createdAt.size() <= 50;
+    }
+
+    function isValidUserFeedback(data) {
+      return data.keys().hasAll(['id', 'userName', 'userRole', 'category', 'message', 'status', 'createdAt']) &&
+             data.keys().hasOnly([
+               'id', 'userId', 'userName', 'userRole', 'contactInfo',
+               'category', 'message', 'sourceScreen', 'status', 'createdAt'
+             ]) &&
+             data.id is string && isValidId(data.id) &&
+             (!('userId' in data) || data.userId == null || (data.userId is string && isValidId(data.userId))) &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+             data.userRole is string && data.userRole.size() >= 1 && data.userRole.size() <= 40 &&
+             (!('contactInfo' in data) || data.contactInfo == null || (data.contactInfo is string && data.contactInfo.size() <= 150)) &&
+             data.category in ['suggestion', 'issue', 'foundation_reset', 'tutor_question', 'general'] &&
+             data.message is string && data.message.size() >= 3 && data.message.size() <= 1500 &&
+             (!('sourceScreen' in data) || data.sourceScreen == null || (data.sourceScreen is string && data.sourceScreen.size() <= 120)) &&
+             data.status in ['open', 'reviewed'] &&
+             data.createdAt is string && data.createdAt.size() <= 50;
     }
 
     // --- COLLECTION RULES ---
@@ -1184,7 +1275,11 @@ service cloud.firestore {
           (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false) &&
           (!('isDeveloper' in incoming()) || incoming().isDeveloper == false) &&
           (!('accountStatus' in incoming()) || incoming().accountStatus == 'active') &&
-          (!('walletFrozen' in incoming()) || incoming().walletFrozen == false)
+          (!('walletFrozen' in incoming()) || incoming().walletFrozen == false) &&
+          (!('tutorData' in incoming()) || (
+            incoming().tutorData.get('foundationResetApproved', false) == false &&
+            incoming().tutorData.get('foundationSubjects', []).size() == 0
+          ))
         )
       );
       allow update: if isValidId(userId) && isValidUserAccount(incoming()) && incoming().id == existing().id && (
@@ -1197,6 +1292,10 @@ service cloud.firestore {
           (!('isDeveloper' in incoming()) || incoming().isDeveloper == existing().isDeveloper) &&
           (!('accountStatus' in incoming()) || incoming().accountStatus == existing().accountStatus) &&
           (!('walletFrozen' in incoming()) || incoming().walletFrozen == existing().walletFrozen) &&
+          (!('tutorData' in incoming()) || (
+            incoming().tutorData.get('foundationResetApproved', false) == existing().get('tutorData', {}).get('foundationResetApproved', false) &&
+            incoming().tutorData.get('foundationSubjects', []) == existing().get('tutorData', {}).get('foundationSubjects', [])
+          )) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'avatarUrl', 'parentData', 'tutorData'])
         )
       );
@@ -1689,12 +1788,26 @@ service cloud.firestore {
       }
     }
 
-    // 20. Zero-PII Public Tutor Marketplace Catalog (safe public read; tutor owner / Super Admin writes only)
+    // 20. Zero-PII Public Tutor Marketplace Catalog (safe public read; Super Admin locks Foundation Reset curation)
     match /public_tutors/{tutorId} {
       allow get: if isValidId(tutorId);
       allow list: if resource.data.status == 'active' || isAdmin();
-      allow create: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == tutorId && isValidPublicTutorListing(incoming());
-      allow update: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId)) && incoming().id == existing().id && isValidPublicTutorListing(incoming());
+      allow create: if isValidId(tutorId) && incoming().id == tutorId && isValidPublicTutorListing(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(tutorId) &&
+          (!('foundationResetApproved' in incoming()) || incoming().foundationResetApproved == false) &&
+          (!('foundationSubjects' in incoming()) || incoming().foundationSubjects.size() == 0)
+        )
+      );
+      allow update: if isValidId(tutorId) && incoming().id == existing().id && isValidPublicTutorListing(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(tutorId) &&
+          incoming().get('foundationResetApproved', false) == existing().get('foundationResetApproved', false) &&
+          incoming().get('foundationSubjects', []) == existing().get('foundationSubjects', [])
+        )
+      );
       allow delete: if isValidId(tutorId) && (isAdmin() || isOwner(tutorId));
     }
 
@@ -1727,6 +1840,93 @@ service cloud.firestore {
           )
         );
       allow delete: if isAdmin();
+    }
+
+    // 22. Foundation Reset (Catch-Up) Diagnostic Plans (Owner, linked parent, assigned tutor & Super Admin)
+    match /foundation_reset_plans/{planId} {
+      allow get: if isValidId(planId) && (
+        isAdmin() ||
+        (isVerified() && (
+          existing().ownerId == request.auth.uid ||
+          existing().get('learnerId', '') == request.auth.uid ||
+          existing().get('parentId', '') == request.auth.uid ||
+          request.auth.uid in existing().get('assignedTutorIds', [])
+        ))
+      );
+      allow list: if isAdmin() || (
+        isVerified() && (
+          resource.data.ownerId == request.auth.uid ||
+          resource.data.get('learnerId', '') == request.auth.uid ||
+          resource.data.get('parentId', '') == request.auth.uid ||
+          request.auth.uid in resource.data.get('assignedTutorIds', [])
+        )
+      );
+      allow create: if isValidId(planId) && incoming().id == planId && isValidFoundationResetPlan(incoming()) && (
+        isAdmin() ||
+        (
+          isVerified() &&
+          incoming().ownerId == request.auth.uid &&
+          (!('assignedTutorIds' in incoming()) || incoming().assignedTutorIds.size() == 0)
+        )
+      );
+      allow update: if isValidId(planId) && isValidFoundationResetPlan(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            isVerified() &&
+            (existing().ownerId == request.auth.uid || existing().get('parentId', '') == request.auth.uid || existing().get('learnerId', '') == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'learnerName', 'schoolClass', 'band', 'selectedTrack', 'diagnosticMode',
+              'readingLevel', 'mathsLevel', 'readingScore', 'readingTotal',
+              'mathsScore', 'mathsTotal', 'milestones', 'assignedTutorIds',
+              'preferredSessionMode', 'preferredDuration', 'updatedAt'
+            ])
+          ) ||
+          (
+            isVerified() &&
+            request.auth.uid in existing().get('assignedTutorIds', []) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'readingLevel', 'mathsLevel', 'milestones', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+    }
+
+    // 23. Foundation Reset Tutor Post-Session / Weekly Check-Ins
+    match /foundation_checkins/{checkInId} {
+      allow get: if isValidId(checkInId) && (
+        isAdmin() ||
+        (isVerified() && (
+          existing().tutorId == request.auth.uid ||
+          existing().get('learnerId', '') == request.auth.uid ||
+          existing().get('parentId', '') == request.auth.uid
+        ))
+      );
+      allow list: if isAdmin() || (
+        isVerified() && (
+          resource.data.tutorId == request.auth.uid ||
+          resource.data.get('learnerId', '') == request.auth.uid ||
+          resource.data.get('parentId', '') == request.auth.uid
+        )
+      );
+      allow create: if isValidId(checkInId) && incoming().id == checkInId && isValidFoundationCheckIn(incoming()) && (
+        isAdmin() ||
+        (isVerified() && incoming().tutorId == request.auth.uid)
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // 24. User Contact, Suggestions & Feedback Inbox (Super Admin read/review only)
+    match /user_feedback/{feedbackId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(feedbackId) && incoming().id == feedbackId && isValidUserFeedback(incoming()) && incoming().status == 'open' && (
+        isAdmin() ||
+        (isVerified() && (!('userId' in incoming()) || incoming().userId == request.auth.uid))
+      );
+      allow update, delete: if isAdmin();
     }
   }
 }

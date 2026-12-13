@@ -11,7 +11,8 @@ import {
   RegisteredTutorData,
   NigerianHighestEducation,
   AspirantReferralReward,
-  ForumReport
+  ForumReport,
+  FoundationSubject
 } from '../../types';
 import { PersonaAvatar } from '../common/PersonaAvatar';
 import { SubjectMultiSelector } from '../common/SubjectMultiSelector';
@@ -86,7 +87,11 @@ import {
   ChevronUp,
   Scale,
   Server,
-  Globe
+  Globe,
+  Target,
+  Inbox,
+  MessageCircle,
+  Share2
 } from 'lucide-react';
 import { SchoolAdminPortal } from './SchoolAdminPortal';
 import { OTACompetitionManager } from './OTACompetitionManager';
@@ -96,6 +101,8 @@ import { SecurityTrustCenter } from './SecurityTrustCenter';
 import { SchemeOfWorkHub } from '../student/SchemeOfWorkHub';
 import { NairaText, NairaSign } from '../../utils/currency';
 import { getSecurityHeaders } from '../../utils/securityGuard';
+import { buildSupportWhatsAppUrl, SUPPORT_WHATSAPP_NUMBER } from '../../utils/shareUtils';
+import { playSound } from '../../utils/audioSynthesis';
 import {
   getStoredForumReports,
   saveStoredForumReports,
@@ -134,10 +141,16 @@ export const SuperAdminPortal: React.FC = () => {
     loginWithGoogle,
     tutorBookings,
     registeredTutors,
-    refreshPublicTutors
+    refreshPublicTutors,
+    updateTutorFoundationCuration,
+    feedbackInbox,
+    refreshFeedbackInbox,
+    markFeedbackReviewed,
+    openShareModal,
+    openContactFeedbackModal
   } = useApp();
 
-  const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards'>(() => {
+  const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards' | 'foundation_reset_curation' | 'feedback_inbox'>(() => {
     const returnTarget = peekGoogleAuthReturnTarget();
     if (returnTarget === 'ota_app_updates') {
       clearGoogleAuthReturnTarget();
@@ -145,6 +158,10 @@ export const SuperAdminPortal: React.FC = () => {
     }
     return 'directory';
   });
+  const [curationSearch, setCurationSearch] = useState<string>('');
+  const [curationSavingId, setCurationSavingId] = useState<string | null>(null);
+  const [curationNotice, setCurationNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [feedbackFilterStatus, setFeedbackFilterStatus] = useState<'all' | 'open' | 'reviewed'>('all');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'locked' | 'suspended' | 'deleted' | 'wallet_frozen' | 'conflicts'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1942,6 +1959,468 @@ export const SuperAdminPortal: React.FC = () => {
     );
   }
 
+  if (portalView === 'foundation_reset_curation') {
+    const tutorCandidatesMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        email?: string;
+        avatarUrl?: string;
+        isNinVerified: boolean;
+        subjectsText: string;
+        locationText: string;
+        foundationResetApproved: boolean;
+        foundationSubjects: FoundationSubject[];
+      }
+    >();
+
+    for (const u of allRegisteredUsers) {
+      if (u.role !== 'tutor' || u.accountStatus === 'deleted') continue;
+      const td = u.tutorData;
+      const subjList =
+        Array.isArray(td?.proficientSubjects) && td.proficientSubjects.length > 0
+          ? td.proficientSubjects
+          : td?.subjectSpecialization
+            ? [td.subjectSpecialization]
+            : ['General Tutoring'];
+      tutorCandidatesMap.set(u.id, {
+        id: u.id,
+        name: u.fullName,
+        email: u.email,
+        avatarUrl: u.avatarUrl,
+        isNinVerified: Boolean(td?.verification?.isVerified),
+        subjectsText: subjList.join(', '),
+        locationText: [td?.zoneName || td?.city, td?.state].filter(Boolean).join(', ') || 'Location pending',
+        foundationResetApproved: Boolean(td?.foundationResetApproved),
+        foundationSubjects: Array.isArray(td?.foundationSubjects) ? td.foundationSubjects : []
+      });
+    }
+
+    for (const t of registeredTutors) {
+      const existing = tutorCandidatesMap.get(t.id);
+      if (existing) {
+        tutorCandidatesMap.set(t.id, {
+          ...existing,
+          isNinVerified: existing.isNinVerified || Boolean(t.isNinVerified),
+          foundationResetApproved:
+            existing.foundationResetApproved || Boolean(t.foundationResetApproved),
+          foundationSubjects:
+            existing.foundationSubjects.length > 0
+              ? existing.foundationSubjects
+              : Array.isArray(t.foundationSubjects)
+                ? t.foundationSubjects
+                : []
+        });
+      } else {
+        tutorCandidatesMap.set(t.id, {
+          id: t.id,
+          name: t.name,
+          avatarUrl: t.avatarUrl,
+          isNinVerified: Boolean(t.isNinVerified),
+          subjectsText: (t.subjects || []).join(', ') || 'General Tutoring',
+          locationText: [t.zoneName || t.location, t.state].filter(Boolean).join(', ') || 'Nigeria',
+          foundationResetApproved: Boolean(t.foundationResetApproved),
+          foundationSubjects: Array.isArray(t.foundationSubjects) ? t.foundationSubjects : []
+        });
+      }
+    }
+
+    const q = curationSearch.trim().toLowerCase();
+    const allTutorRows = Array.from(tutorCandidatesMap.values()).filter(
+      row =>
+        !q ||
+        row.name.toLowerCase().includes(q) ||
+        row.subjectsText.toLowerCase().includes(q) ||
+        row.locationText.toLowerCase().includes(q) ||
+        (row.email || '').toLowerCase().includes(q)
+    );
+    const approvedCount = Array.from(tutorCandidatesMap.values()).filter(
+      t => t.foundationResetApproved
+    ).length;
+
+    const handleToggleCuration = async (
+      tutorId: string,
+      tutorName: string,
+      nextApproved: boolean,
+      nextSubjects: FoundationSubject[]
+    ) => {
+      playSound.tileTap();
+      setCurationSavingId(tutorId);
+      setCurationNotice(null);
+      try {
+        const res = await updateTutorFoundationCuration({
+          tutorId,
+          foundationResetApproved: nextApproved,
+          foundationSubjects: nextSubjects
+        });
+        if (res.success) {
+          playSound.correct();
+          setCurationNotice({
+            type: 'success',
+            text: nextApproved
+              ? `${tutorName} is now visible in Catch-Up Mentors (${nextSubjects
+                  .map(s => (s === 'reading' ? 'Reading & Literacy' : 'Basic Maths'))
+                  .join(' & ')}).`
+              : `${tutorName} was removed from Foundation Reset Catch-Up Mentors.`
+          });
+        } else {
+          playSound.buzz();
+          setCurationNotice({
+            type: 'error',
+            text: res.error || 'Could not update Catch-Up Mentor settings.'
+          });
+        }
+      } finally {
+        setCurationSavingId(null);
+      }
+    };
+
+    return (
+      <div className="flex-1 w-full flex flex-col overflow-y-auto px-3 sm:px-6 py-4 space-y-4 touch-pan-y text-slate-100 pb-16">
+        <div className="bg-gradient-to-br from-[#0F1E36] via-[#0B1526] to-[#1A130D] px-4 py-4 rounded-2xl border-2 border-[#84E000]/45 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Target className="w-5 h-5 text-[#FF5B00]" />
+              <span className="font-black text-white text-sm sm:text-base">
+                Catch-Up Mentors Curation (Foundation Reset Pilot)
+              </span>
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#84E000] text-slate-950">
+                {approvedCount} Approved
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 mt-1">
+              Only tutors toggled ON below appear on the Catch-Up Mentors page for parents and learners. Choose Reading &amp; Literacy, Basic Maths / Numeracy, or both.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void refreshPublicTutors()}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#84E000]" />
+              <span>Sync Tutors</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalView('directory')}
+              className="text-amber-400 hover:text-amber-300 font-bold text-xs flex items-center gap-1 cursor-pointer bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700"
+            >
+              &larr; Return to Directory
+            </button>
+          </div>
+        </div>
+
+        {curationNotice && (
+          <div
+            className={`px-4 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+              curationNotice.type === 'success'
+                ? 'bg-emerald-950/70 border-emerald-600 text-emerald-100'
+                : 'bg-rose-950/80 border-rose-600 text-rose-100'
+            }`}
+          >
+            <span>{curationNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setCurationNotice(null)}
+              className="p-1 text-slate-300 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={curationSearch}
+            onChange={e => setCurationSearch(e.target.value)}
+            placeholder="Search tutors by name, subject, city/zone, or email..."
+            className="w-full min-h-[44px] bg-slate-900 border border-slate-700 focus:border-[#84E000] rounded-xl pl-10 pr-4 text-xs text-white placeholder-slate-400 focus:outline-none"
+          />
+        </div>
+
+        <div className="space-y-2.5">
+          {allTutorRows.length === 0 ? (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
+              No registered tutors matched your search yet.
+            </div>
+          ) : (
+            allTutorRows.map(tutor => {
+              const isApproved = tutor.foundationResetApproved;
+              const hasReading = tutor.foundationSubjects.includes('reading');
+              const hasMaths = tutor.foundationSubjects.includes('maths');
+              const isSaving = curationSavingId === tutor.id;
+
+              const toggleSubject = (subject: FoundationSubject) => {
+                const currentlyHas = tutor.foundationSubjects.includes(subject);
+                const nextSubjects = currentlyHas
+                  ? tutor.foundationSubjects.filter(s => s !== subject)
+                  : [...tutor.foundationSubjects, subject];
+                if (nextSubjects.length === 0) {
+                  void handleToggleCuration(tutor.id, tutor.name, false, []);
+                } else {
+                  void handleToggleCuration(tutor.id, tutor.name, true, nextSubjects);
+                }
+              };
+
+              return (
+                <div
+                  key={tutor.id}
+                  className={`rounded-2xl p-4 border-2 transition-all flex flex-col md:flex-row md:items-center justify-between gap-3.5 ${
+                    isApproved
+                      ? 'bg-[#10221C] border-[#84E000]/70 shadow-lg'
+                      : 'bg-slate-900/90 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <PersonaAvatar
+                      name={tutor.name}
+                      src={tutor.avatarUrl}
+                      className="w-11 h-11 rounded-2xl shrink-0"
+                    />
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-black text-white">{tutor.name}</span>
+                        {tutor.isNinVerified && (
+                          <span className="text-[10px] font-black text-[#84E000] bg-[#84E000]/15 border border-[#84E000]/40 px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3" />
+                            NIN Verified
+                          </span>
+                        )}
+                        <span
+                          className={`text-[10px] font-black px-2 py-0.5 rounded-lg ${
+                            isApproved
+                              ? 'bg-[#84E000] text-slate-950'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {isApproved ? 'Visible in Catch-Up Mentors' : 'Hidden from Catch-Up'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 truncate">{tutor.subjectsText}</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {tutor.locationText}
+                        {tutor.email ? ` · ${tutor.email}` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => toggleSubject('reading')}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
+                        isApproved && hasReading
+                          ? 'bg-[#FF5B00] border-[#FF5B00] text-white shadow-md'
+                          : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-[#FF5B00]/60'
+                      }`}
+                    >
+                      {isApproved && hasReading ? '✓ Reading & Literacy' : '+ Reading & Literacy'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => toggleSubject('maths')}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
+                        isApproved && hasMaths
+                          ? 'bg-[#84E000] border-[#84E000] text-slate-950 shadow-md'
+                          : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-[#84E000]/60'
+                      }`}
+                    >
+                      {isApproved && hasMaths ? '✓ Basic Maths' : '+ Basic Maths'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => {
+                        const nextApproved = !isApproved;
+                        const nextSubjects: FoundationSubject[] = nextApproved
+                          ? tutor.foundationSubjects.length > 0
+                            ? tutor.foundationSubjects
+                            : ['reading', 'maths']
+                          : tutor.foundationSubjects;
+                        void handleToggleCuration(tutor.id, tutor.name, nextApproved, nextSubjects);
+                      }}
+                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-black cursor-pointer transition-all ${
+                        isApproved
+                          ? 'bg-rose-950/80 hover:bg-rose-900 border border-rose-600/70 text-rose-200'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      {isSaving ? 'Saving...' : isApproved ? 'Hide Tutor' : 'Enable Both'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (portalView === 'feedback_inbox') {
+    const openFeedbackCount = feedbackInbox.filter(f => f.status !== 'reviewed').length;
+    const reviewedFeedbackCount = feedbackInbox.filter(f => f.status === 'reviewed').length;
+    const visibleFeedback = feedbackInbox.filter(f => {
+      if (feedbackFilterStatus === 'open') return f.status !== 'reviewed';
+      if (feedbackFilterStatus === 'reviewed') return f.status === 'reviewed';
+      return true;
+    });
+
+    return (
+      <div className="flex-1 w-full flex flex-col overflow-y-auto px-3 sm:px-6 py-4 space-y-4 touch-pan-y text-slate-100 pb-16">
+        <div className="bg-gradient-to-br from-[#0F1E36] via-[#0B1526] to-[#1D1210] px-4 py-4 rounded-2xl border-2 border-[#FF5B00]/45 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Inbox className="w-5 h-5 text-[#FF5B00]" />
+              <span className="font-black text-white text-sm sm:text-base">
+                Contact, Suggestions &amp; Feedback Inbox
+              </span>
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#FF5B00] text-white">
+                {openFeedbackCount} Open
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 mt-1">
+              Review messages submitted from parents, students, tutors, and visitors—or message users directly on WhatsApp ({SUPPORT_WHATSAPP_NUMBER}).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={buildSupportWhatsAppUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#22c35e] text-slate-950 font-black text-xs flex items-center gap-1.5"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>WhatsApp Desk</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => void refreshFeedbackInbox()}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#84E000]" />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalView('directory')}
+              className="text-amber-400 hover:text-amber-300 font-bold text-xs flex items-center gap-1 cursor-pointer bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700"
+            >
+              &larr; Return to Directory
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <span className="text-xs text-slate-400 block">Open Messages</span>
+            <div className="text-2xl font-black text-[#FF5B00] font-mono tabular-nums mt-1">
+              {openFeedbackCount}
+            </div>
+          </div>
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <span className="text-xs text-slate-400 block">Reviewed</span>
+            <div className="text-2xl font-black text-[#84E000] font-mono tabular-nums mt-1">
+              {reviewedFeedbackCount}
+            </div>
+          </div>
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <span className="text-xs text-slate-400 block">Filter View</span>
+            <div className="flex items-center gap-1.5 mt-2">
+              {(['all', 'open', 'reviewed'] as const).map(st => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setFeedbackFilterStatus(st)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-black capitalize cursor-pointer ${
+                    feedbackFilterStatus === st
+                      ? 'bg-[#84E000] text-slate-950'
+                      : 'bg-slate-950 text-slate-300 border border-slate-700'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {visibleFeedback.length === 0 ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
+            No feedback messages in this filter yet.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {visibleFeedback.map(entry => {
+              const isReviewed = entry.status === 'reviewed';
+              return (
+                <div
+                  key={entry.id}
+                  className={`rounded-2xl p-4 border-2 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                    isReviewed
+                      ? 'bg-slate-900/70 border-slate-800'
+                      : 'bg-[#13203A] border-[#FF5B00]/55'
+                  }`}
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
+                      <span className="font-black text-white">{entry.userName}</span>
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase">
+                        {entry.userRole}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-[#FF5B00]/20 border border-[#FF5B00]/45 text-orange-200 text-[10px] font-black uppercase">
+                        {entry.category.replace('_', ' ')}
+                      </span>
+                      {entry.sourceScreen && (
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          from {entry.sourceScreen}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-100 leading-relaxed whitespace-pre-wrap">
+                      {entry.message}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
+                      <span>{new Date(entry.createdAt).toLocaleString()}</span>
+                      {entry.contactInfo && (
+                        <span className="text-[#84E000] font-sans font-semibold">
+                          Contact: {entry.contactInfo}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound.tileTap();
+                      void markFeedbackReviewed(entry.id, isReviewed ? 'open' : 'reviewed');
+                    }}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer shrink-0 transition-colors ${
+                      isReviewed
+                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600'
+                        : 'bg-[#84E000] hover:bg-[#A3E635] text-slate-950'
+                    }`}
+                  >
+                    {isReviewed ? 'Reopen' : 'Mark Reviewed'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 w-full overflow-y-auto px-3 sm:px-6 py-4 space-y-4 touch-pan-y text-slate-100 pb-16">
       {/* Super Admin Master Header */}
@@ -2056,6 +2535,52 @@ export const SuperAdminPortal: React.FC = () => {
                   {aspirantRewardsList.filter(r => r.status === 'pending_fulfillment').length}
                 </span>
               )}
+            </button>
+
+            <button
+              onClick={() => {
+                playSound.tileTap();
+                void refreshPublicTutors();
+                setPortalView('foundation_reset_curation');
+              }}
+              className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#FF5B00]/20 hover:bg-[#FF5B00]/30 border border-[#FF5B00]/70 text-orange-200 text-xs font-black transition-all cursor-pointer shadow-sm whitespace-nowrap"
+              title="Choose capable tutors visible in Catch-Up Mentors and enable Reading or Basic Maths"
+            >
+              <Target className="w-3.5 h-3.5 text-[#FF5B00]" />
+              <span>Catch-Up Mentors</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-[#FF5B00] text-white text-[10px] font-black tabular-nums">
+                {allRegisteredUsers.filter(u => u.role === 'tutor' && u.tutorData?.foundationResetApproved).length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => {
+                playSound.tileTap();
+                void refreshFeedbackInbox();
+                setPortalView('feedback_inbox');
+              }}
+              className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-600/70 text-sky-200 text-xs font-bold transition-all cursor-pointer shadow-sm whitespace-nowrap"
+              title="Review user suggestions, contact requests, and feedback"
+            >
+              <Inbox className="w-3.5 h-3.5 text-sky-400" />
+              <span>Feedback Inbox</span>
+              {feedbackInbox.filter(f => f.status !== 'reviewed').length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#FF5B00] text-white text-[10px] font-black tabular-nums">
+                  {feedbackInbox.filter(f => f.status !== 'reviewed').length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound.tileTap();
+                openShareModal({ mode: 'app', sourceContext: 'super_admin' });
+              }}
+              className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#84E000]/15 hover:bg-[#84E000]/25 border border-[#84E000]/50 text-[#84E000] text-xs font-bold transition-all cursor-pointer shadow-sm whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share App</span>
             </button>
 
             <button

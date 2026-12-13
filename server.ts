@@ -118,6 +118,7 @@ import {
 } from './serverFirestoreRest';
 import { registerDispatchAndPodRoutes } from './serverDispatchPods';
 import { registerChatForumRoutes } from './serverChatForumRoutes';
+import { registerFoundationResetRoutes } from './serverFoundationReset';
 
 dotenv.config();
 
@@ -10418,6 +10419,13 @@ registerDispatchAndPodRoutes(app, {
 
 // Register Live Tier-Split Community Forums & 1-on-1 Direct Chat routes (dev & prod)
 registerChatForumRoutes(app, {
+  verifyAdminHmacToken: (tok) => verifyAdminHmacToken(tok),
+  verifyUserSessionToken,
+  verifySuperAdminRequest,
+});
+
+// Register Foundation Reset (Catch-Up), Super Admin Tutor Curation & User Feedback Inbox routes
+registerFoundationResetRoutes(app, {
   verifyAdminHmacToken: (tok) => verifyAdminHmacToken(tok),
   verifyUserSessionToken,
   verifySuperAdminRequest,

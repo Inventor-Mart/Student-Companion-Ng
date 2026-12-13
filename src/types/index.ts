@@ -54,6 +54,7 @@ export type AppFeatureId =
   | 'community'
   | 'exam-prep'
   | 'uniform'
+  | 'foundation-reset'
   | 'general';
 
 export interface AwardXPOptions {
@@ -171,7 +172,7 @@ export type StudentBand = 'primary_nursery' | 'secondary' | 'aspirant';
 export interface GuestTrialSession {
   guestId: string;
   role: 'student' | 'parent';
-  parentWorkspaceMode?: 'discovery' | 'primary_nursery';
+  parentWorkspaceMode?: 'discovery' | 'primary_nursery' | 'foundation_reset';
   studentBand?: StudentBand;
   lockedClassLevel?: NigerianClassLevel;
   isClassLocked: boolean;
@@ -451,6 +452,8 @@ export interface Tutor {
   supportsStudyPods?: boolean;
   availableForDispatch?: boolean;
   reliabilityStrikes?: number;
+  foundationResetApproved?: boolean;
+  foundationSubjects?: FoundationSubject[];
 }
 
 export type BookingType = 'online' | 'physical';
@@ -660,6 +663,8 @@ export interface RegisteredTutorData {
   availableForDispatch?: boolean;
   supportsStudyPods?: boolean;
   supportsKGPrimary?: boolean;
+  foundationResetApproved?: boolean;
+  foundationSubjects?: FoundationSubject[];
   nin?: string;
   idDocumentUrl?: string;
   cvResumeUrl?: string;
@@ -1430,6 +1435,7 @@ export type NotificationDeepLinkTab =
   | 'parent_community'
   | 'tutor_overview'
   | 'tutor_sessions'
+  | 'tutor_foundation_reset'
   | 'tutor_profile'
   | 'tutor_chat'
   | 'school_overview'
@@ -1693,3 +1699,96 @@ export interface SchoolCurriculumSettings {
   hiddenSubjects: string[];
   updatedAt: string;
 }
+
+export type FoundationSubject = 'reading' | 'maths';
+export type FoundationTrackSelection = 'reading' | 'maths' | 'both';
+export type FoundationLevel = 'Level 1' | 'Level 2' | 'Level 3';
+export type FoundationMilestoneStatus = 'completed' | 'current_focus' | 'next_up';
+export type FoundationDiagnosticMode = 'self_check' | 'during_first_session';
+export type FoundationPilotDuration = '30_min' | '1_hr' | '1_wk';
+
+export interface FoundationMilestone {
+  id: string;
+  track: FoundationSubject;
+  title: string;
+  goal: string;
+  weekRange: string;
+  status: FoundationMilestoneStatus;
+  skillCardId: string;
+  completedAt?: string;
+}
+
+export interface FoundationResetPlan {
+  id: string;
+  ownerId: string;
+  learnerId?: string;
+  parentId?: string;
+  learnerName: string;
+  schoolClass: string; // Primary 1-6, JSS 1-3, SS 1
+  band: 'primary' | 'jss' | 'ss1';
+  selectedTrack: FoundationTrackSelection;
+  diagnosticMode: FoundationDiagnosticMode;
+  readingLevel?: FoundationLevel;
+  mathsLevel?: FoundationLevel;
+  readingScore?: number;
+  readingTotal?: number;
+  mathsScore?: number;
+  mathsTotal?: number;
+  milestones: FoundationMilestone[];
+  assignedTutorIds?: string[];
+  preferredSessionMode?: 'online' | 'offline';
+  preferredDuration?: FoundationPilotDuration;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FoundationCheckIn {
+  id: string;
+  planId: string;
+  learnerId?: string;
+  parentId?: string;
+  learnerName: string;
+  tutorId: string;
+  tutorName: string;
+  bookingId?: string;
+  milestoneId?: string;
+  milestoneTitle?: string;
+  milestoneOutcome: 'kept_focus' | 'completed_advanced';
+  track?: FoundationSubject;
+  updatedLevel?: FoundationLevel;
+  gapAddressedNote: string;
+  nextTargetNote: string;
+  sessionFormat?: 'online' | 'offline';
+  createdAt: string;
+}
+
+export type FeedbackCategory =
+  | 'suggestion'
+  | 'issue'
+  | 'foundation_reset'
+  | 'tutor_question'
+  | 'general';
+
+export interface UserFeedbackEntry {
+  id: string;
+  userId?: string;
+  userName: string;
+  userRole: string;
+  contactInfo?: string;
+  category: FeedbackCategory;
+  message: string;
+  sourceScreen?: string;
+  status: 'open' | 'reviewed';
+  createdAt: string;
+}
+
+export interface SharePayload {
+  mode: 'app' | 'progress';
+  title: string;
+  headline: string;
+  subtitle: string;
+  highlightStat?: string;
+  customMessage?: string;
+  sourceContext?: string;
+}
+

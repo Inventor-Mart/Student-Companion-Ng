@@ -106,6 +106,7 @@ export const ALL_APP_FEATURES: Array<{ id: AppFeatureId; name: string; descripti
   { id: 'competitions', name: 'Competitions Hub', description: 'National academic olympiads', tabId: 'competitions' },
   { id: 'exam-prep', name: 'Prepare For Exam', description: 'Intensive drills & past papers', tabId: 'exam-prep' },
   { id: 'community', name: 'Student Forum', description: 'Peer discussion & academic queries', tabId: 'community' },
+  { id: 'foundation-reset', name: 'Foundation Reset', description: 'Catch-up reading & maths milestones', tabId: 'foundation-reset' },
   { id: 'uniform', name: 'AI Uniform Verification', description: 'School identity & crest inspection', tabId: 'dashboard' }
 ];
 

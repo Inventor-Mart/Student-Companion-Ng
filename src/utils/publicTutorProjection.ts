@@ -34,6 +34,8 @@ export interface PublicTutorListing {
   zoneName?: string;
   corridor?: string;
   supportsKGPrimary?: boolean;
+  foundationResetApproved?: boolean;
+  foundationSubjects?: ('reading' | 'maths')[];
   status: 'active' | 'hidden';
   updatedAt: string;
 }
@@ -204,6 +206,17 @@ export function buildPublicTutorListing(
   if (typeof td?.supportsKGPrimary === 'boolean') {
     listing.supportsKGPrimary = td.supportsKGPrimary;
   }
+  if (typeof td?.foundationResetApproved === 'boolean') {
+    listing.foundationResetApproved = td.foundationResetApproved;
+  }
+  if (Array.isArray(td?.foundationSubjects)) {
+    const validSubj = td.foundationSubjects.filter(
+      (s: any): s is 'reading' | 'maths' => s === 'reading' || s === 'maths'
+    );
+    if (validSubj.length > 0) {
+      listing.foundationSubjects = Array.from(new Set(validSubj));
+    }
+  }
 
   return listing;
 }
@@ -247,5 +260,9 @@ export function publicListingToTutor(raw: Partial<PublicTutorListing> & { id: st
     zoneName: raw.zoneName,
     corridor: raw.corridor,
     supportsKGPrimary: raw.supportsKGPrimary,
+    foundationResetApproved: Boolean(raw.foundationResetApproved),
+    foundationSubjects: Array.isArray(raw.foundationSubjects)
+      ? raw.foundationSubjects.filter((s): s is 'reading' | 'maths' => s === 'reading' || s === 'maths')
+      : [],
   };
 }
