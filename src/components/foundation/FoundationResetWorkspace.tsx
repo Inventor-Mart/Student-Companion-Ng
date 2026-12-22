@@ -7,6 +7,7 @@ import {
   saveGuestReceiptEmail,
   isValidReceiptEmail
 } from '../common/ReceiptEmailField';
+import { launchWhatsAppTutorBooking } from '../../utils/whatsappBooking';
 import {
   ArrowLeft,
   ArrowRight,
@@ -1719,6 +1720,25 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     <MessageCircle className="w-4 h-4" />
                     Request a Catch-Up Coach
                   </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      launchWhatsAppTutorBooking({
+                        source: 'catch_up_coach',
+                        subject: 'Reading & Basic Maths (Foundation Reset)',
+                        levelBand: displayPlan.schoolClass,
+                        sessionMode: 'either',
+                        requesterName: displayPlan.learnerName || currentUserProfile?.fullName || 'Visitor',
+                        requesterRole: isGuestSession ? 'guest' : currentUserProfile?.role || 'parent',
+                        requesterContact: currentUserProfile?.phone || currentUserProfile?.email || undefined,
+                        note: `Requested from Catch-Up Coaches empty state (${coachLevelFilter})`
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/65 px-4 py-2 text-xs font-black text-emerald-200 cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-4 h-4 text-[#25D366]" />
+                    Match on WhatsApp
+                  </button>
                 </div>
               </div>
             ) : (
@@ -1795,19 +1815,45 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                         <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">{mentor.bio}</p>
                       </div>
 
-                      <div className="border-t border-white/10 pt-3 flex items-center justify-between gap-2">
-                        <div>
-                          <p className="text-[10px] font-bold uppercase text-slate-400">Pilot 1-hr Online From</p>
-                          <p className="text-sm font-black text-[#B8F950] tabular-nums">
-                            ₦{quote1Hr.totalNaira.toLocaleString()}{' '}
-                            <span className="text-[10px] font-bold text-slate-400">• ₦0 fee</span>
-                          </p>
+                      <div className="border-t border-white/10 pt-3 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-[10px] font-bold uppercase text-slate-400">Pilot 1-hr Online From</p>
+                            <p className="text-sm font-black text-[#B8F950] tabular-nums">
+                              ₦{quote1Hr.totalNaira.toLocaleString()}{' '}
+                              <span className="text-[10px] font-bold text-slate-400">• ₦0 fee</span>
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => openPilotBookingModal(mentor)}
+                            className="rounded-xl bg-gradient-to-r from-[#FF5B00] to-amber-500 hover:brightness-110 px-3.5 py-2 text-xs font-black text-white shadow cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Book Pilot Session
+                          </button>
                         </div>
                         <button
-                          onClick={() => openPilotBookingModal(mentor)}
-                          className="rounded-xl bg-gradient-to-r from-[#FF5B00] to-amber-500 hover:brightness-110 px-3.5 py-2 text-xs font-black text-white shadow cursor-pointer whitespace-nowrap shrink-0"
+                          type="button"
+                          onClick={() =>
+                            launchWhatsAppTutorBooking({
+                              source: 'catch_up_coach',
+                              tutorId: mentor.id,
+                              tutorName: mentor.name,
+                              subject: approvedSubj
+                                .map((s) => (s === 'reading' ? 'Reading & Literacy' : 'Basic Maths'))
+                                .join(' & '),
+                              levelBand: displayPlan.schoolClass,
+                              sessionMode: 'online',
+                              hourlyRateNaira: quote1Hr.totalNaira,
+                              requesterName: displayPlan.learnerName || currentUserProfile?.fullName || 'Visitor',
+                              requesterRole: isGuestSession ? 'guest' : currentUserProfile?.role || 'parent',
+                              requesterContact: currentUserProfile?.phone || currentUserProfile?.email || undefined,
+                              note: 'Foundation Reset Catch-Up Coach pilot inquiry'
+                            })
+                          }
+                          className="w-full min-h-[38px] rounded-xl bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/55 px-3 py-1.5 text-xs font-bold text-emerald-200 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
-                          Book Pilot Session
+                          <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                          <span>Book via WhatsApp</span>
                         </button>
                       </div>
                     </motion.div>
@@ -2060,6 +2106,35 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     ? `Save Progress Free & Confirm ${activeQuote.label}`
                     : `Confirm ${activeQuote.label} (₦${activeQuote.totalNaira.toLocaleString()})`}
                 </button>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1">
+                  <span>Questions before booking?</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      launchWhatsAppTutorBooking({
+                        source: 'catch_up_coach',
+                        tutorId: bookingTutor.id,
+                        tutorName: bookingTutor.name,
+                        subject: 'Foundation Reset Catch-Up',
+                        levelBand: displayPlan.schoolClass,
+                        sessionMode: pilotMode === 'offline' ? 'physical' : 'online',
+                        hourlyRateNaira: activeQuote.totalNaira,
+                        requesterName: displayPlan.learnerName || currentUserProfile?.fullName || 'Visitor',
+                        requesterRole: isGuestSession ? 'guest' : currentUserProfile?.role || 'parent',
+                        requesterContact:
+                          currentUserProfile?.phone ||
+                          currentUserProfile?.email ||
+                          guestReceiptEmail ||
+                          undefined,
+                        note: `${activeQuote.label} · ${pilotDate} ${pilotTimeSlot}`
+                      })
+                    }
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/55 text-emerald-200 font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                    <span>Book via WhatsApp</span>
+                  </button>
+                </div>
               </>
             )}
           </motion.div>

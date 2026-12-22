@@ -13,6 +13,7 @@ import {
   Star,
   MapPin,
   MessageSquare,
+  MessageCircle,
   X,
   CheckCircle2,
   AlertTriangle,
@@ -37,6 +38,7 @@ import {
   type LearnerLocationSignal
 } from '../../utils/beninZoneMatcher';
 import { playSound } from '../../utils/audioSynthesis';
+import { launchWhatsAppTutorBooking } from '../../utils/whatsappBooking';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../utils/paystackConfig';
 import { motion } from 'motion/react';
 import { useBackHandler } from '../../lib/backNavigation';
@@ -945,11 +947,35 @@ export const TutorDiscovery: React.FC = () => {
                           setSelectedTutorForBooking(tutor);
                           setBookingConfirmed(false);
                         }}
-                        className="px-3.5 py-1.5 bg-gradient-to-r from-[#FF5B00] to-[#FF7A18] hover:from-[#E04800] hover:to-[#FF5B00] text-white text-xs font-black rounded-xl transition-all shadow-md shadow-[#FF5B00]/20 cursor-pointer active:scale-95"
+                        className="px-3.5 py-1.5 bg-gradient-to-r from-[#FF5B00] to-[#FF7A18] hover:from-[#E04800] hover:to-[#FF5B00] text-white text-xs font-black rounded-xl transition-all shadow-md shadow-[#FF5B00]/20 cursor-pointer active:scale-95 whitespace-nowrap"
                       >
                         Book Lesson
                       </button>
                     </div>
+                  </div>
+                  <div className="pt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span className="truncate">Need help confirming a slot?</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        launchWhatsAppTutorBooking({
+                          source: 'tutor_discovery_card',
+                          tutorId: tutor.id,
+                          tutorName: tutor.name,
+                          subject: tutor.subjects[0] || undefined,
+                          levelBand: student?.classLevel || undefined,
+                          sessionMode: 'either',
+                          hourlyRateNaira: tutor.hourlyRateNaira,
+                          requesterName: currentUserProfile?.fullName || student?.name || 'Visitor',
+                          requesterRole: isGuestSession ? 'guest' : currentUserProfile?.role || 'student',
+                          requesterContact: currentUserProfile?.phone || currentUserProfile?.email || undefined
+                        })
+                      }
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/55 text-emerald-200 font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                      <span>Book on WhatsApp</span>
+                    </button>
                   </div>
                 </motion.div>
               ))}
@@ -1290,6 +1316,37 @@ export const TutorDiscovery: React.FC = () => {
                       className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#FF5B00] to-[#FF7A18] hover:from-[#E04800] hover:to-[#FF5B00] text-white font-black transition-all shadow-md cursor-pointer active:scale-95 disabled:opacity-60"
                     >
                       {isProcessingBooking ? 'Processing Live Payment...' : 'Pay & Submit Booking'}
+                    </button>
+                  </div>
+                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400 border-t border-slate-800/80">
+                    <span>Prefer to confirm schedule first?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const slotLabel =
+                          BOOKING_SLOT_OPTIONS.find((s) => s.id === selectedSlotId)?.label || '';
+                        launchWhatsAppTutorBooking({
+                          source: 'tutor_discovery_modal',
+                          tutorId: selectedTutorForBooking.id,
+                          tutorName: selectedTutorForBooking.name,
+                          subject: topicFocus.trim() || selectedTutorForBooking.subjects[0] || undefined,
+                          levelBand: student?.classLevel || undefined,
+                          sessionMode: bookingType,
+                          hourlyRateNaira: selectedTutorForBooking.hourlyRateNaira,
+                          requesterName: currentUserProfile?.fullName || student?.name || 'Visitor',
+                          requesterRole: isGuestSession ? 'guest' : currentUserProfile?.role || 'student',
+                          requesterContact:
+                            currentUserProfile?.phone ||
+                            currentUserProfile?.email ||
+                            guestReceiptEmail ||
+                            undefined,
+                          note: slotLabel ? `Preferred slot: ${slotLabel}` : undefined
+                        });
+                      }}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/55 text-emerald-200 font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                      <span>Book via WhatsApp</span>
                     </button>
                   </div>
                 </>

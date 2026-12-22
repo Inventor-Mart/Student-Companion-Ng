@@ -47,12 +47,19 @@ import { DirectTutorChatDrawer } from './components/chat/DirectTutorChatDrawer';
 import { FoundationResetWorkspace } from './components/foundation/FoundationResetWorkspace';
 import { ContactFeedbackModal } from './components/common/ContactFeedbackModal';
 import { ShareProgressModal } from './components/common/ShareProgressModal';
+import {
+  WhatsAppFloatingQuickButton,
+  WhatsAppQuickBookSheet,
+  WhatsAppBookingToastHost
+} from './components/common/WhatsAppQuickBook';
+import type { WhatsAppLeadSource } from './types';
 import { hasAcceptedCurrentAgreement } from './utils/platformLegalAndFees';
 import { useBackHandler } from './lib/backNavigation';
 
 const AppContent: React.FC = () => {
   const [quotaExceeded, setQuotaExceeded] = React.useState(false);
   const [lockCountdownSec, setLockCountdownSec] = React.useState<number>(0);
+  const [waQuickSheetSource, setWaQuickSheetSource] = React.useState<WhatsAppLeadSource | null>(null);
 
   React.useEffect(() => {
     const handler = () => setQuotaExceeded(true);
@@ -209,7 +216,15 @@ const AppContent: React.FC = () => {
             openShareModal({ mode: 'app', sourceContext: 'landing_hub' })
           }
           onOpenFeedback={() => openContactFeedbackModal('landing_hub')}
+          onOpenWhatsAppBooking={() => setWaQuickSheetSource('landing_quick')}
         />
+        <WhatsAppFloatingQuickButton onOpenSheet={() => setWaQuickSheetSource('floating_quick')} />
+        <WhatsAppQuickBookSheet
+          isOpen={Boolean(waQuickSheetSource)}
+          source={waQuickSheetSource || 'landing_quick'}
+          onClose={() => setWaQuickSheetSource(null)}
+        />
+        <WhatsAppBookingToastHost />
       </>
     );
   }
@@ -857,6 +872,31 @@ const AppContent: React.FC = () => {
         {/* Global Paused Feature Notice Modal (for modal/action-triggered modules) */}
         <PausedFeatureModal />
       </AndroidDeviceFrame>
+
+      {/* Compact Context-Aware WhatsApp Quick-Book Button */}
+      {!activeClassroomSession &&
+        !activeExam &&
+        !activeReadingNote &&
+        !isUniformModalOpen &&
+        !isStudentSubscriptionModalOpen &&
+        (foundationResetLaunchPerspective ||
+          currentRole === 'parent' ||
+          (currentRole === 'student' &&
+            ['dashboard', 'tutors', 'exam-prep', 'foundation-reset', 'syllabus'].includes(
+              activeStudentTab
+            ))) && (
+          <WhatsAppFloatingQuickButton
+            elevated={currentRole === 'student' && !foundationResetLaunchPerspective}
+            onOpenSheet={() => setWaQuickSheetSource('floating_quick')}
+          />
+        )}
+
+      <WhatsAppQuickBookSheet
+        isOpen={Boolean(waQuickSheetSource)}
+        source={waQuickSheetSource || 'floating_quick'}
+        onClose={() => setWaQuickSheetSource(null)}
+      />
+      <WhatsAppBookingToastHost />
     </div>
   );
 };

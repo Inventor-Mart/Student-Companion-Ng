@@ -3,6 +3,7 @@ import { useApp } from '../../../context/AppContext';
 import { Tutor, BookingType } from '../../../types';
 import { NairaText } from '../../../utils/currency';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../../utils/paystackConfig';
+import { launchWhatsAppTutorBooking } from '../../../utils/whatsappBooking';
 import {
   ReceiptEmailField,
   getSavedGuestReceiptEmail,
@@ -21,7 +22,8 @@ import {
   ShieldCheck,
   ArrowRight,
   CreditCard,
-  Wallet
+  Wallet,
+  MessageCircle
 } from 'lucide-react';
 
 interface TutorCreditBookingModalProps {
@@ -576,6 +578,39 @@ export const TutorCreditBookingModal: React.FC<TutorCreditBookingModalProps> = (
                     <ArrowRight className="w-3.5 h-3.5" />
                   </>
                 )}
+              </button>
+            </div>
+            <div className="pt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400 border-t border-slate-800/80">
+              <span>Need help confirming this tutor?</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const slotLabel =
+                    CREDIT_SLOT_OPTIONS.find((s) => s.id === selectedSlotId)?.label || '';
+                  launchWhatsAppTutorBooking({
+                    source: 'exam_prep_modal',
+                    tutorId: selectedTutor?.id,
+                    tutorName: selectedTutor?.name,
+                    subject: suggestedSubject || undefined,
+                    levelBand: student?.classLevel || undefined,
+                    sessionMode: bookingType,
+                    hourlyRateNaira: tutorRate || undefined,
+                    requesterName: currentUserProfile?.fullName || student?.name || 'Visitor',
+                    requesterRole: currentUserProfile?.role || 'student',
+                    requesterContact:
+                      currentUserProfile?.phone ||
+                      currentUserProfile?.email ||
+                      guestReceiptEmail ||
+                      undefined,
+                    note: [sessionTopic ? `Topic: ${sessionTopic}` : '', slotLabel ? `Slot: ${slotLabel}` : '']
+                      .filter(Boolean)
+                      .join(' · ')
+                  });
+                }}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/55 text-emerald-200 font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                <span>Book via WhatsApp</span>
               </button>
             </div>
           </div>

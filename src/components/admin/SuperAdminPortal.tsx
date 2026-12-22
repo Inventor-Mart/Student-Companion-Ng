@@ -100,6 +100,7 @@ import { OTACompetitionManager } from './OTACompetitionManager';
 import { LessonNotesManager } from './LessonNotesManager';
 import { EducatorQuestionImporter } from './EducatorQuestionImporter';
 import { SecurityTrustCenter } from './SecurityTrustCenter';
+import { WhatsAppLeadsPanel } from './WhatsAppLeadsPanel';
 import { SchemeOfWorkHub } from '../student/SchemeOfWorkHub';
 import { NairaText, NairaSign } from '../../utils/currency';
 import { getSecurityHeaders } from '../../utils/securityGuard';
@@ -153,7 +154,7 @@ export const SuperAdminPortal: React.FC = () => {
     openContactFeedbackModal
   } = useApp();
 
-  const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards' | 'foundation_reset_curation' | 'feedback_inbox'>(() => {
+  const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards' | 'foundation_reset_curation' | 'feedback_inbox' | 'whatsapp_leads'>(() => {
     const returnTarget = peekGoogleAuthReturnTarget();
     if (returnTarget === 'ota_app_updates') {
       clearGoogleAuthReturnTarget();
@@ -2376,6 +2377,10 @@ export const SuperAdminPortal: React.FC = () => {
     );
   }
 
+  if (portalView === 'whatsapp_leads') {
+    return <WhatsAppLeadsPanel onBack={() => setPortalView('directory')} />;
+  }
+
   if (portalView === 'feedback_inbox') {
     const openFeedbackCount = feedbackInbox.filter(f => f.status !== 'reviewed').length;
     const reviewedFeedbackCount = feedbackInbox.filter(f => f.status === 'reviewed').length;
@@ -2698,6 +2703,19 @@ export const SuperAdminPortal: React.FC = () => {
                   {feedbackInbox.filter(f => f.status !== 'reviewed').length}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound.tileTap();
+                setPortalView('whatsapp_leads');
+              }}
+              className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#142B22] hover:bg-[#19382c] border border-[#25D366]/65 text-emerald-200 text-xs font-bold transition-all cursor-pointer shadow-sm whitespace-nowrap"
+              title="Track and follow up on WhatsApp tutor booking leads"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+              <span>WhatsApp Leads</span>
             </button>
 
             <button

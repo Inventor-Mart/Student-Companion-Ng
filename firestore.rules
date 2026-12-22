@@ -1225,6 +1225,38 @@ service cloud.firestore {
              data.createdAt is string && data.createdAt.size() <= 50;
     }
 
+    function isValidWhatsAppBookingLead(data) {
+      return data.keys().hasAll(['id', 'referenceCode', 'source', 'status', 'requesterName', 'requesterRole', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'referenceCode', 'source', 'status', 'tutorId', 'tutorName',
+               'subject', 'levelBand', 'sessionMode', 'hourlyRateNaira',
+               'requesterName', 'requesterRole', 'requesterContact', 'userId',
+               'note', 'adminNote', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && isValidId(data.id) &&
+             data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 32 &&
+             data.referenceCode.matches('^[A-Z0-9-]+$') &&
+             data.source in [
+               'tutor_discovery_card', 'tutor_discovery_modal', 'catch_up_coach',
+               'exam_prep_modal', 'landing_quick', 'floating_quick'
+             ] &&
+             data.status in ['new', 'contacted', 'booked', 'closed'] &&
+             (!('tutorId' in data) || data.tutorId == null || (data.tutorId is string && isValidId(data.tutorId))) &&
+             (!('tutorName' in data) || data.tutorName == null || (data.tutorName is string && data.tutorName.size() <= 120)) &&
+             (!('subject' in data) || data.subject == null || (data.subject is string && data.subject.size() <= 100)) &&
+             (!('levelBand' in data) || data.levelBand == null || (data.levelBand is string && data.levelBand.size() <= 60)) &&
+             (!('sessionMode' in data) || data.sessionMode == null || data.sessionMode in ['online', 'physical', 'either']) &&
+             (!('hourlyRateNaira' in data) || data.hourlyRateNaira == null || (data.hourlyRateNaira is number && data.hourlyRateNaira >= 0 && data.hourlyRateNaira <= 500000)) &&
+             data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120 &&
+             data.requesterRole is string && data.requesterRole.size() >= 1 && data.requesterRole.size() <= 40 &&
+             (!('requesterContact' in data) || data.requesterContact == null || (data.requesterContact is string && data.requesterContact.size() <= 150)) &&
+             (!('userId' in data) || data.userId == null || (data.userId is string && isValidId(data.userId))) &&
+             (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 800)) &&
+             (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 800)) &&
+             data.createdAt is string && data.createdAt.size() <= 50 &&
+             data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Students Collection (Paid subscriptions, addOns, XP & rank locked to Admin/Server)
@@ -1938,6 +1970,17 @@ service cloud.firestore {
         (isVerified() && (!('userId' in incoming()) || incoming().userId == request.auth.uid))
       );
       allow update, delete: if isAdmin();
+    }
+
+    // 25. WhatsApp Tutor Booking Leads (Super Admin read/follow-up only; no spoofed status on create)
+    match /whatsapp_booking_leads/{leadId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(leadId) && incoming().id == leadId && isValidWhatsAppBookingLead(incoming()) && incoming().status == 'new' && !('adminNote' in incoming()) && (
+        isAdmin() ||
+        (isVerified() && (!('userId' in incoming()) || incoming().userId == request.auth.uid))
+      );
+      allow update: if isValidId(leadId) && isValidWhatsAppBookingLead(incoming()) && incoming().id == existing().id && incoming().referenceCode == existing().referenceCode && incoming().createdAt == existing().createdAt && isAdmin();
+      allow delete: if isValidId(leadId) && isAdmin();
     }
   }
 }

@@ -47,6 +47,7 @@ interface AnimatedEntryHubProps {
   onOpenKnowMore?: () => void;
   onOpenShareApp?: () => void;
   onOpenFeedback?: () => void;
+  onOpenWhatsAppBooking?: () => void;
 }
 
 const containerVariants = {
@@ -91,7 +92,8 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
   onOpenSaveProgress,
   onOpenKnowMore,
   onOpenShareApp,
-  onOpenFeedback
+  onOpenFeedback,
+  onOpenWhatsAppBooking
 }) => {
   const [step, setStep] = useState<EntryStep>('root');
   const [muted, setMuted] = useState<boolean>(() => getSoundMuted());
@@ -600,6 +602,30 @@ export const AnimatedEntryHub: React.FC<AnimatedEntryHubProps> = ({
                     <ChevronRight className="w-6 h-6 text-slate-950 shrink-0 relative z-10" />
                   </motion.button>
                 </motion.div>
+
+                {onOpenWhatsAppBooking && (
+                  <motion.div variants={tileVariants} className="col-span-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound.tileTap();
+                        triggerHaptic('light');
+                        onOpenWhatsAppBooking();
+                      }}
+                      className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-[#10261E] hover:bg-[#16362b] border border-[#25D366]/55 text-emerald-100 text-sm font-black flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-xl bg-[#25D366] text-slate-950 flex items-center justify-center shrink-0">
+                          <MessageCircle className="w-4 h-4 fill-current" />
+                        </span>
+                        <span className="truncate">Book a Tutor on WhatsApp</span>
+                      </span>
+                      <span className="text-xs font-semibold text-emerald-300 whitespace-nowrap shrink-0">
+                        Quick match
+                      </span>
+                    </button>
+                  </motion.div>
+                )}
               </motion.div>
             )}
 

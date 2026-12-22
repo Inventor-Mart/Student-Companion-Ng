@@ -482,4 +482,25 @@ test('Dirty Dozen #15: Foundation Reset plans, check-ins, and user feedback enfo
   assert.ok(feedbackCreate.includes("incoming().status == 'open'") && feedbackCreate.includes('isValidUserFeedback(incoming())'));
 });
 
+test('Dirty Dozen #16: WhatsApp booking leads block non-admin reads, status spoofing, and adminNote injection on create', () => {
+  const leadsBlock = extractMatchBlock(rulesSource, 'match /whatsapp_booking_leads/{leadId}');
+  const leadsRead = normalizeRulesText(extractAllowStatement(leadsBlock, ['get', 'list']));
+  const leadsCreate = normalizeRulesText(extractAllowStatement(leadsBlock, ['create']));
+  const leadsUpdate = normalizeRulesText(extractAllowStatement(leadsBlock, ['update']));
+  const leadsDelete = normalizeRulesText(extractAllowStatement(leadsBlock, ['delete']));
 
+  assert.ok(leadsRead.includes('isAdmin()') && !leadsRead.includes('isSignedIn()'), 'whatsapp_booking_leads read must be Super Admin only');
+  assert.ok(
+    leadsCreate.includes('isValidWhatsAppBookingLead(incoming())') &&
+      leadsCreate.includes("incoming().status == 'new'") &&
+      leadsCreate.includes("!('adminNote' in incoming())"),
+    'whatsapp_booking_leads create must force status=new, block adminNote, and validate schema'
+  );
+  assert.ok(
+    leadsUpdate.includes('isValidWhatsAppBookingLead(incoming())') &&
+      leadsUpdate.includes('incoming().referenceCode == existing().referenceCode') &&
+      leadsUpdate.includes('isAdmin()'),
+    'whatsapp_booking_leads update must be Super Admin only and freeze referenceCode'
+  );
+  assert.ok(leadsDelete.includes('isAdmin()'), 'whatsapp_booking_leads delete must be Super Admin only');
+});

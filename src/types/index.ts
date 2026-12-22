@@ -1795,3 +1795,33 @@ export interface SharePayload {
   sourceContext?: string;
 }
 
+export type WhatsAppLeadSource =
+  | 'tutor_discovery_card'
+  | 'tutor_discovery_modal'
+  | 'catch_up_coach'
+  | 'exam_prep_modal'
+  | 'landing_quick'
+  | 'floating_quick';
+
+export type WhatsAppLeadStatus = 'new' | 'contacted' | 'booked' | 'closed';
+
+export interface WhatsAppBookingLead {
+  id: string;
+  referenceCode: string;
+  source: WhatsAppLeadSource;
+  status: WhatsAppLeadStatus;
+  tutorId?: string;
+  tutorName?: string;
+  subject?: string;
+  levelBand?: string;
+  sessionMode?: 'online' | 'physical' | 'either';
+  hourlyRateNaira?: number;
+  requesterName: string;
+  requesterRole: string;
+  requesterContact?: string;
+  userId?: string;
+  note?: string;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}

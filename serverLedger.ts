@@ -130,6 +130,49 @@ const ledgerState: AuthoritativeLedgerState = {
 
 const aiCoachQuotaStore: Record<string, AiCoachQuotaEntry> = {};
 
+export interface WhatsAppBookingLeadLedgerEntry {
+  id: string;
+  referenceCode: string;
+  source: 'tutor_discovery_card' | 'tutor_discovery_modal' | 'catch_up_coach' | 'exam_prep_modal' | 'landing_quick' | 'floating_quick';
+  status: 'new' | 'contacted' | 'booked' | 'closed';
+  tutorId?: string;
+  tutorName?: string;
+  subject?: string;
+  levelBand?: string;
+  sessionMode?: 'online' | 'physical' | 'either';
+  hourlyRateNaira?: number;
+  requesterName: string;
+  requesterRole: string;
+  requesterContact?: string;
+  userId?: string;
+  note?: string;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const MAX_WA_LEADS_MEMORY = 1000;
+const whatsappBookingLeadsStore = new Map<string, WhatsAppBookingLeadLedgerEntry>();
+
+export function upsertWhatsAppLeadInStore(entry: WhatsAppBookingLeadLedgerEntry): WhatsAppBookingLeadLedgerEntry {
+  whatsappBookingLeadsStore.set(entry.id, entry);
+  if (whatsappBookingLeadsStore.size > MAX_WA_LEADS_MEMORY) {
+    const oldestKey = whatsappBookingLeadsStore.keys().next().value;
+    if (oldestKey) whatsappBookingLeadsStore.delete(oldestKey);
+  }
+  return entry;
+}
+
+export function getWhatsAppLeadFromStore(id: string): WhatsAppBookingLeadLedgerEntry | undefined {
+  return whatsappBookingLeadsStore.get(id);
+}
+
+export function listWhatsAppLeadsFromStore(): WhatsAppBookingLeadLedgerEntry[] {
+  return Array.from(whatsappBookingLeadsStore.values()).sort(
+    (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
+  );
+}
+
 // Stateless memory-only cache flush hooks (zero local disk writes; Firestore is the permanent source of truth)
 export function saveAuthoritativeLedger(): void {
   // No-op on disk: mutations persist directly to Cloud Firestore via sync*ToFirestore helpers
@@ -320,6 +363,73 @@ export async function syncSchoolSubscriptionToFirestore(
 ): Promise<boolean> {
   if (!idToken) return false;
   return fsRestSetDoc('school_subscriptions', subId, data, idToken, { merge: true });
+}
+
+export async function syncWhatsAppLeadToFirestore(
+  entry: WhatsAppBookingLeadLedgerEntry,
+  idToken?: string | null
+): Promise<boolean> {
+  if (!idToken) return false;
+  const payload: Record<string, any> = {
+    id: entry.id,
+    referenceCode: entry.referenceCode,
+    source: entry.source,
+    status: entry.status,
+    requesterName: entry.requesterName,
+    requesterRole: entry.requesterRole,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+  };
+  if (entry.tutorId) payload.tutorId = entry.tutorId;
+  if (entry.tutorName) payload.tutorName = entry.tutorName;
+  if (entry.subject) payload.subject = entry.subject;
+  if (entry.levelBand) payload.levelBand = entry.levelBand;
+  if (entry.sessionMode) payload.sessionMode = entry.sessionMode;
+  if (typeof entry.hourlyRateNaira === 'number') payload.hourlyRateNaira = entry.hourlyRateNaira;
+  if (entry.requesterContact) payload.requesterContact = entry.requesterContact;
+  if (entry.userId) payload.userId = entry.userId;
+  if (entry.note) payload.note = entry.note;
+  if (entry.adminNote !== undefined && entry.adminNote !== null && entry.adminNote !== '') {
+    payload.adminNote = entry.adminNote;
+  }
+  return fsRestSetDoc('whatsapp_booking_leads', entry.id, payload, idToken, { merge: true });
+}
+
+export async function hydrateWhatsAppLeadsFromFirestore(
+  idToken?: string | null
+): Promise<WhatsAppBookingLeadLedgerEntry[]> {
+  if (idToken) {
+    const remote = await fsRestListDocs<Record<string, any>>('whatsapp_booking_leads', idToken, 200);
+    for (const raw of remote) {
+      const { _docId, ...rest } = raw as any;
+      const id = String(rest.id || _docId || '').trim();
+      if (!id || !rest.referenceCode) continue;
+      const existing = whatsappBookingLeadsStore.get(id);
+      if (!existing || Date.parse(String(rest.updatedAt || '')) >= Date.parse(existing.updatedAt || '')) {
+        upsertWhatsAppLeadInStore({
+          id,
+          referenceCode: String(rest.referenceCode),
+          source: rest.source || 'floating_quick',
+          status: rest.status || 'new',
+          tutorId: rest.tutorId || undefined,
+          tutorName: rest.tutorName || undefined,
+          subject: rest.subject || undefined,
+          levelBand: rest.levelBand || undefined,
+          sessionMode: rest.sessionMode || undefined,
+          hourlyRateNaira: typeof rest.hourlyRateNaira === 'number' ? rest.hourlyRateNaira : undefined,
+          requesterName: String(rest.requesterName || 'Visitor'),
+          requesterRole: String(rest.requesterRole || 'guest'),
+          requesterContact: rest.requesterContact || undefined,
+          userId: rest.userId || undefined,
+          note: rest.note || undefined,
+          adminNote: rest.adminNote || undefined,
+          createdAt: String(rest.createdAt || new Date().toISOString()),
+          updatedAt: String(rest.updatedAt || rest.createdAt || new Date().toISOString()),
+        });
+      }
+    }
+  }
+  return listWhatsAppLeadsFromStore();
 }
 
 export const LEDGER_DAILY_XP_CAP = 600;

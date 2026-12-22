@@ -1993,6 +1993,32 @@
         "createdAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "userName", "userRole", "category", "message", "status", "createdAt"]
+    },
+    "WhatsAppBookingLead": {
+      "title": "WhatsAppBookingLead",
+      "description": "WhatsApp tutor booking inquiry lead logged for Super Admin follow-up and conversion tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "referenceCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9-]+$" },
+        "source": { "type": "string", "enum": ["tutor_discovery_card", "tutor_discovery_modal", "catch_up_coach", "exam_prep_modal", "landing_quick", "floating_quick"] },
+        "status": { "type": "string", "enum": ["new", "contacted", "booked", "closed"] },
+        "tutorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "tutorName": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "levelBand": { "type": "string", "maxLength": 60 },
+        "sessionMode": { "type": "string", "enum": ["online", "physical", "either"] },
+        "hourlyRateNaira": { "type": "number" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requesterRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "requesterContact": { "type": "string", "maxLength": 150 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "note": { "type": "string", "maxLength": 800 },
+        "adminNote": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "referenceCode", "source", "status", "requesterName", "requesterRole", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -2319,6 +2345,12 @@
         "$ref": "#/entities/UserFeedback"
       },
       "description": "User contact, suggestions, and feedback queued for Super Admin review"
+    },
+    "/whatsapp_booking_leads/{leadId}": {
+      "schema": {
+        "$ref": "#/entities/WhatsAppBookingLead"
+      },
+      "description": "WhatsApp tutor booking inquiry leads queued for Super Admin follow-up"
     }
   }
 }

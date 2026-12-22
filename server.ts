@@ -94,7 +94,13 @@ import {
   syncWalletLedgerToFirestore,
   hydrateAiCoachQuotaFromFirestore,
   syncAiCoachQuotaToFirestore,
-  syncSchoolSubscriptionToFirestore
+  syncSchoolSubscriptionToFirestore,
+  upsertWhatsAppLeadInStore,
+  getWhatsAppLeadFromStore,
+  listWhatsAppLeadsFromStore,
+  syncWhatsAppLeadToFirestore,
+  hydrateWhatsAppLeadsFromFirestore,
+  type WhatsAppBookingLeadLedgerEntry
 } from './serverLedger';
 import {
   ensureStarterMockExamsSeeded,
@@ -6971,6 +6977,212 @@ app.get('/api/tutors/public', async (req, res) => {
       success: false,
       tutors: [],
       error: err?.message || 'Unable to load public tutor catalog.',
+    });
+  }
+});
+
+// --- WhatsApp Tutor Booking Leads (Rate-limited public create + Super Admin follow-up) ---
+const WA_LEAD_SOURCES = new Set([
+  'tutor_discovery_card',
+  'tutor_discovery_modal',
+  'catch_up_coach',
+  'exam_prep_modal',
+  'landing_quick',
+  'floating_quick',
+]);
+const WA_LEAD_STATUSES = new Set(['new', 'contacted', 'booked', 'closed']);
+const WA_LEAD_MODES = new Set(['online', 'physical', 'either']);
+const waLeadRateBuckets = new Map<string, number[]>();
+
+function isWaLeadRateLimited(key: string): boolean {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const maxPerWindow = 15;
+  const prev = (waLeadRateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (prev.length >= maxPerWindow) {
+    waLeadRateBuckets.set(key, prev);
+    return true;
+  }
+  prev.push(now);
+  waLeadRateBuckets.set(key, prev);
+  if (waLeadRateBuckets.size > 1000) {
+    const oldest = waLeadRateBuckets.keys().next().value;
+    if (oldest) waLeadRateBuckets.delete(oldest);
+  }
+  return false;
+}
+
+function cleanWaText(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function cleanWaId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+app.post('/api/whatsapp/booking-leads', async (req, res) => {
+  try {
+    const ip = extractClientIp(req) || 'unknown';
+    const fp = extractDeviceFingerprint(req) || 'no_fp';
+    if (isWaLeadRateLimited(`${ip}:${fp}`)) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many WhatsApp booking requests. Please wait a moment and try again.',
+      });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawSource = String(body.source || '').trim();
+    const source = (WA_LEAD_SOURCES.has(rawSource)
+      ? rawSource
+      : 'floating_quick') as WhatsAppBookingLeadLedgerEntry['source'];
+
+    const rawRef = String(body.referenceCode || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 32);
+    const referenceCode =
+      rawRef.length >= 4
+        ? rawRef
+        : `SC-WA-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const rawId = cleanWaId(body.id);
+    const leadId = rawId && rawId.startsWith('wa_lead_')
+      ? rawId
+      : `wa_lead_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+    const verifiedUser = await verifyFirebaseBearerToken(req, verifyAdminHmacToken).catch(() => null);
+    const idToken = extractFirebaseBearerToken(req);
+
+    const rawMode = String(body.sessionMode || '').trim();
+    const sessionMode = WA_LEAD_MODES.has(rawMode)
+      ? (rawMode as 'online' | 'physical' | 'either')
+      : undefined;
+
+    const rawRate = Number(body.hourlyRateNaira);
+    const hourlyRateNaira =
+      Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 500000
+        ? Math.round(rawRate)
+        : undefined;
+
+    const nowIso = new Date().toISOString();
+    const entry: WhatsAppBookingLeadLedgerEntry = {
+      id: leadId,
+      referenceCode,
+      source,
+      status: 'new', // Server-forced; clients cannot spoof booked/contacted status
+      tutorId: cleanWaId(body.tutorId),
+      tutorName: cleanWaText(body.tutorName, 120),
+      subject: cleanWaText(body.subject, 100),
+      levelBand: cleanWaText(body.levelBand, 60),
+      sessionMode,
+      hourlyRateNaira,
+      requesterName: cleanWaText(body.requesterName, 120) || 'Student Companion Visitor',
+      requesterRole: cleanWaText(body.requesterRole, 40) || 'guest',
+      requesterContact: cleanWaText(body.requesterContact, 150),
+      userId: verifiedUser?.uid ? cleanWaId(verifiedUser.uid) : undefined,
+      note: cleanWaText(body.note, 800),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    upsertWhatsAppLeadInStore(entry);
+    if (idToken && verifiedUser?.emailVerified) {
+      await syncWhatsAppLeadToFirestore(entry, idToken).catch(() => false);
+    }
+
+    return res.status(201).json({
+      success: true,
+      lead: entry,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Unable to log WhatsApp booking lead.',
+    });
+  }
+});
+
+app.get('/api/whatsapp/booking-leads', async (req, res) => {
+  try {
+    const verifiedUser = await verifyFirebaseBearerToken(req, verifyAdminHmacToken);
+    if (!verifiedUser?.isSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Super Admin authentication required.',
+      });
+    }
+    const idToken = extractFirebaseBearerToken(req);
+    const items = await hydrateWhatsAppLeadsFromFirestore(idToken);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      success: true,
+      items,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Unable to load WhatsApp booking leads.',
+    });
+  }
+});
+
+app.patch('/api/whatsapp/booking-leads/:leadId', async (req, res) => {
+  try {
+    const verifiedUser = await verifyFirebaseBearerToken(req, verifyAdminHmacToken);
+    if (!verifiedUser?.isSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Super Admin authentication required.',
+      });
+    }
+    const leadId = cleanWaId(req.params.leadId);
+    if (!leadId) {
+      return res.status(400).json({ success: false, error: 'Invalid lead ID.' });
+    }
+    const idToken = extractFirebaseBearerToken(req);
+    let existing = getWhatsAppLeadFromStore(leadId);
+    if (!existing && idToken) {
+      await hydrateWhatsAppLeadsFromFirestore(idToken);
+      existing = getWhatsAppLeadFromStore(leadId);
+    }
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Booking lead not found.' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const nextStatus =
+      typeof body.status === 'string' && WA_LEAD_STATUSES.has(body.status)
+        ? (body.status as WhatsAppBookingLeadLedgerEntry['status'])
+        : existing.status;
+
+    const updated: WhatsAppBookingLeadLedgerEntry = {
+      ...existing,
+      status: nextStatus,
+      adminNote:
+        body.adminNote !== undefined
+          ? cleanWaText(body.adminNote, 800)
+          : existing.adminNote,
+      updatedAt: new Date().toISOString(),
+    };
+
+    upsertWhatsAppLeadInStore(updated);
+    if (idToken) {
+      await syncWhatsAppLeadToFirestore(updated, idToken).catch(() => false);
+    }
+
+    return res.json({
+      success: true,
+      lead: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Unable to update WhatsApp booking lead.',
     });
   }
 });
