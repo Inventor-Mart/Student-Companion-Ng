@@ -3,6 +3,12 @@ import { useApp } from '../../../context/AppContext';
 import { AspirantTier } from '../../../types';
 import { NairaText } from '../../../utils/currency';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../../utils/paystackConfig';
+import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../../common/ReceiptEmailField';
 import { AspirantReferralRewardCard } from './AspirantReferralRewardCard';
 import {
   X,
@@ -51,6 +57,7 @@ export const AspirantSubscriptionModal: React.FC<AspirantSubscriptionModalProps>
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showRewardStep, setShowRewardStep] = useState<boolean>(false);
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
 
   useEffect(() => {
     if (isOpen) {
@@ -150,11 +157,15 @@ export const AspirantSubscriptionModal: React.FC<AspirantSubscriptionModalProps>
         }
         const activeKey = paystackCfg.publicKey;
 
-        const payerEmail = currentUserProfile?.email || '';
-        if (!payerEmail || !payerEmail.includes('@')) {
+        const profileEmail = (currentUserProfile?.email || '').trim();
+        const payerEmail = profileEmail || guestReceiptEmail.trim();
+        if (!isValidReceiptEmail(payerEmail)) {
           setIsProcessing(false);
-          setErrorMessage('A signed-in account with a valid email is required for Live Paystack payment.');
+          setErrorMessage('Please enter a valid receipt email address below for Paystack checkout.');
           return;
+        }
+        if (!profileEmail) {
+          saveGuestReceiptEmail(payerEmail);
         }
 
         const txRef = `PSTK_ASP_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -543,6 +554,16 @@ export const AspirantSubscriptionModal: React.FC<AspirantSubscriptionModalProps>
                   <div className="text-[10px] text-slate-400 mt-1">Debit Card · Bank Transfer · USSD</div>
                 </button>
               </div>
+              {selectedMethod === 'paystack' && !currentUserProfile?.email && (
+                <ReceiptEmailField
+                  id="aspirant-sub-receipt-email"
+                  value={guestReceiptEmail}
+                  onChange={(val) => {
+                    setGuestReceiptEmail(val);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
+                />
+              )}
             </div>
           )}
             </>

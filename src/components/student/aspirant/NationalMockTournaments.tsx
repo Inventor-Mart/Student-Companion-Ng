@@ -7,6 +7,12 @@ import {
 } from '../../../services/aspirantMockService';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../../utils/paystackConfig';
 import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../../common/ReceiptEmailField';
+import {
   Trophy,
   Calendar,
   Clock,
@@ -91,6 +97,7 @@ export const NationalMockTournaments: React.FC = () => {
   const [paymentProcessing, setPaymentProcessing] = useState<boolean>(false);
   const [paymentStatusMsg, setPaymentStatusMsg] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
   const [countdownText, setCountdownText] = useState<string>('');
 
   const loadTournament = async () => {
@@ -208,7 +215,17 @@ export const NationalMockTournaments: React.FC = () => {
       }
 
       const reference = `NMT_${tournament.weekKey}_${Date.now()}_${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-      const payerEmail = currentUser?.email || `${student.id}@studentcompanion.ng`;
+      const profileEmail = (currentUser?.email || '').trim();
+      const payerEmail = profileEmail || guestReceiptEmail.trim();
+      if (!isValidReceiptEmail(payerEmail)) {
+        setPaymentError('Please enter a valid receipt email address above before paying via Paystack.');
+        setPaymentProcessing(false);
+        setPaymentStatusMsg(null);
+        return;
+      }
+      if (!profileEmail) {
+        saveGuestReceiptEmail(payerEmail);
+      }
 
       const handler = paystackPop.setup({
         key: cfg.publicKey,
@@ -229,7 +246,7 @@ export const NationalMockTournaments: React.FC = () => {
             tournamentId: tournament.id,
             userId: student.id,
             userName: student.name || 'Aspirant',
-            userEmail: currentUser?.email || undefined,
+            userEmail: payerEmail || undefined,
             state: selectedCandidateState,
             paymentMethod: 'paystack',
             paystackReference: verifiedRef,
@@ -675,6 +692,18 @@ export const NationalMockTournaments: React.FC = () => {
                 ))}
               </select>
             </div>
+
+            {!currentUser?.email && (
+              <ReceiptEmailField
+                id="tournament-receipt-email"
+                label="Receipt email (required for Paystack)"
+                value={guestReceiptEmail}
+                onChange={(val) => {
+                  setGuestReceiptEmail(val);
+                  if (paymentError) setPaymentError(null);
+                }}
+              />
+            )}
 
             {paymentStatusMsg && (
               <div className="p-3 rounded-xl bg-sky-950/60 border border-sky-500/40 text-xs text-sky-200 flex items-center gap-2">

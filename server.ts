@@ -248,19 +248,25 @@ function getAi(): GoogleGenAI {
   return aiInstance;
 }
 
-// Check if error is a transient upstream capacity or network issue
+// Check if error is a transient upstream capacity, timeout, or unsupported fallback issue
 function isTransientGeminiError(err: any): boolean {
   const msg = String(err?.message || err || '');
   const status = err?.status || err?.code;
   return (
     status === 503 ||
     status === 429 ||
+    status === 504 ||
+    status === 408 ||
+    err?.name === 'AbortError' ||
     msg.includes('503') ||
     msg.includes('high demand') ||
     msg.includes('UNAVAILABLE') ||
     msg.includes('temporarily') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('spikes in demand')
+    msg.includes('spikes in demand') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('DEADLINE_EXCEEDED')
   );
 }
 
@@ -274,73 +280,128 @@ function sanitizeGeminiErrorMessage(err: any, fallbackMessage: string): string {
       return sanitizeGeminiErrorMessage(parsed.error.message, fallbackMessage);
     }
   } catch {}
+  if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid') || raw.includes('PERMISSION_DENIED')) {
+    return 'Gemini API key verification failed. Please check GEMINI_API_KEY in Settings → Secrets.';
+  }
+  if (raw.includes('NOT_FOUND') || (raw.includes('404') && raw.toLowerCase().includes('model'))) {
+    return 'The requested AI model is temporarily unavailable. Please retry in a moment.';
+  }
   if (
     raw.includes('503') ||
     raw.includes('high demand') ||
     raw.includes('UNAVAILABLE') ||
-    raw.includes('spikes in demand')
+    raw.includes('spikes in demand') ||
+    raw.includes('timed out') ||
+    raw.includes('DEADLINE_EXCEEDED')
   ) {
-    return 'The AI examination engine is experiencing temporary high demand across national servers. Please retry in a few moments.';
+    return 'The AI study engine is experiencing temporary high demand. Please tap Retry in a few seconds.';
   }
   if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED') || raw.includes('quota')) {
-    return 'Examination generation capacity is temporarily saturated. Please retry in a moment.';
+    return 'AI capacity is temporarily busy. Please wait a moment and tap Retry.';
   }
   return raw || fallbackMessage;
 }
 
-// Resilient Gemini generation helper with exponential backoff and fallback model
+function callWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const timeoutErr: any = new Error(`${label} timed out after ${timeoutMs}ms`);
+      timeoutErr.status = 504;
+      timeoutErr.name = 'AbortError';
+      reject(timeoutErr);
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+// Resilient Gemini generation helper with fast timeout and automatic gemini-3.5-flash-lite fallback
 async function generateGeminiWithResilience(params: {
   primaryModel?: string;
   fallbackModel?: string;
   contents: any;
   config: any;
   label?: string;
+  primaryTimeoutMs?: number;
+  fallbackTimeoutMs?: number;
 }): Promise<any> {
   const primaryModel = params.primaryModel || 'gemini-4-hydrogen';
-  const fallbackModel = params.fallbackModel || 'gemini-3.1-flash-lite';
+  const fallbackModel =
+    params.fallbackModel && params.fallbackModel !== 'gemini-3.1-flash-lite'
+      ? params.fallbackModel
+      : 'gemini-3.5-flash-lite';
   const label = params.label || 'Gemini Request';
+  const primaryTimeoutMs = params.primaryTimeoutMs ?? 12000;
+  const fallbackTimeoutMs = params.fallbackTimeoutMs ?? 18000;
 
   const aiClient = getAi();
 
-  // Attempt 1: Primary model
+  // Attempt 1: Primary model with fast timeout so congestion fails over immediately
   try {
-    return await aiClient.models.generateContent({
-      model: primaryModel,
-      contents: params.contents,
-      config: params.config,
-    });
-  } catch (err: any) {
-    if (!isTransientGeminiError(err)) {
-      throw err;
-    }
-    console.warn(`[${label}] Primary model ${primaryModel} reported high demand / 503. Retrying with 1500ms backoff...`);
-    await new Promise(r => setTimeout(r, 1500));
-
-    // Attempt 2: Retry primary model after 1.5s backoff
-    try {
-      return await aiClient.models.generateContent({
+    return await callWithTimeout(
+      aiClient.models.generateContent({
         model: primaryModel,
         contents: params.contents,
         config: params.config,
-      });
-    } catch (retryErr: any) {
-      if (!isTransientGeminiError(retryErr)) {
-        throw retryErr;
-      }
-      console.warn(`[${label}] Primary model retry congested. Delegating to fallback model ${fallbackModel}...`);
+      }),
+      primaryTimeoutMs,
+      `${label} (${primaryModel})`
+    );
+  } catch (err: any) {
+    if (!isTransientGeminiError(err) && err?.status !== 404) {
+      throw err;
+    }
+    console.warn(
+      `[${label}] Primary model ${primaryModel} congested/slow (${err?.status || err?.message}). Falling back to ${fallbackModel}...`
+    );
 
-      // Attempt 3: Delegate to fallback model
-      return await getAi().models.generateContent({
-        model: fallbackModel,
-        contents: params.contents,
-        config: params.config,
-      });
+    // For fallback model gemini-3.5-flash-lite, drop ThinkingLevel.HIGH/LOW configs that only apply to Gemini 4 if incompatible
+    const fallbackConfig = { ...(params.config || {}) };
+    if (fallbackModel === 'gemini-3.5-flash-lite' && fallbackConfig.thinkingConfig) {
+      fallbackConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+    }
+
+    // Attempt 2: Immediate fallback to fast gemini-3.5-flash-lite model
+    try {
+      return await callWithTimeout(
+        getAi().models.generateContent({
+          model: fallbackModel,
+          contents: params.contents,
+          config: fallbackConfig,
+        }),
+        fallbackTimeoutMs,
+        `${label} (${fallbackModel})`
+      );
+    } catch (fallbackErr: any) {
+      if (!isTransientGeminiError(fallbackErr)) {
+        throw fallbackErr;
+      }
+      console.warn(`[${label}] Fallback ${fallbackModel} hit brief spike. Retrying once after 800ms...`);
+      await new Promise((r) => setTimeout(r, 800));
+      return await callWithTimeout(
+        getAi().models.generateContent({
+          model: fallbackModel,
+          contents: params.contents,
+          config: fallbackConfig,
+        }),
+        fallbackTimeoutMs,
+        `${label} (${fallbackModel} retry)`
+      );
     }
   }
 }
 
 // 1. Nigerian Secondary AI Study Coach & Exam Master (with Tiered Daily Usage Caps)
 const AI_COACH_LIMITS = {
+  trial: 5,
   addon: 15,
   elite: 35,
   admin_bypass: 9999,
@@ -376,6 +437,15 @@ function sanitizeUsageKey(raw: string): string {
   return clean || 'anonymous_student';
 }
 
+function isValidActiveTrialWindow(trialExpiresAt?: string | null): boolean {
+  if (!trialExpiresAt) return false;
+  const expiresMs = Date.parse(String(trialExpiresAt));
+  if (!Number.isFinite(expiresMs)) return false;
+  const nowMs = Date.now();
+  const maxFutureMs = nowMs + 8 * 24 * 60 * 60 * 1000;
+  return expiresMs > nowMs && expiresMs <= maxFutureMs;
+}
+
 async function resolveAiCoachEntitlement(params: {
   req: express.Request;
   studentId?: string;
@@ -383,6 +453,8 @@ async function resolveAiCoachEntitlement(params: {
   aiCoachUnlocked?: boolean;
   adminEmail?: string;
   adminBypass?: boolean;
+  trialExpiresAt?: string;
+  isGuestTrial?: boolean;
 }) {
   const cleanAdminEmail = String(params.adminEmail || '').toLowerCase().trim();
   const wantsAdminBypass = Boolean(
@@ -404,10 +476,16 @@ async function resolveAiCoachEntitlement(params: {
   }
 
   const verifiedUser = await verifyFirebaseBearerToken(params.req, verifyAdminHmacToken);
-  const resolvedStudentId = sanitizeUsageKey(verifiedUser?.uid || params.studentId || 'guest_student');
+  const clientFp = sanitizeUsageKey(String(params.req.headers['x-device-fingerprint'] || ''));
+  const rawIdCandidate =
+    verifiedUser?.uid ||
+    (params.studentId && params.studentId !== 'guest_student' ? params.studentId : '') ||
+    (clientFp && clientFp !== 'unknown-fp' ? `guest_${clientFp}` : 'guest_student');
+  const resolvedStudentId = sanitizeUsageKey(rawIdCandidate);
 
   let effectivePlan = 'free';
   let effectiveAddonUnlocked = false;
+  let dbTrialExpiresAt: string | null = null;
 
   // 1. Check authoritative server ledger first
   const ledgerEntry = getLedgerState().students[resolvedStudentId];
@@ -432,6 +510,9 @@ async function resolveAiCoachEntitlement(params: {
         }
         if (data.addOns?.aiCoachUnlocked) {
           effectiveAddonUnlocked = true;
+        }
+        if (data.trialExpiresAt) {
+          dbTrialExpiresAt = String(data.trialExpiresAt);
         }
       }
     } catch {
@@ -462,6 +543,19 @@ async function resolveAiCoachEntitlement(params: {
       isAdminBypass: false,
       planType: 'addon' as const,
       dailyLimit: AI_COACH_LIMITS.addon,
+      resolvedStudentId,
+    };
+  }
+
+  // 3. Grant 5 free SC AI prompts/day during an active 7-day trial window
+  const hasActiveServerTrial = isValidActiveTrialWindow(dbTrialExpiresAt);
+  const hasActiveClientTrial = isValidActiveTrialWindow(params.trialExpiresAt);
+  if (hasActiveServerTrial || (hasActiveClientTrial && (params.isGuestTrial || !verifiedUser || effectivePlan === 'free'))) {
+    return {
+      hasAccess: true,
+      isAdminBypass: false,
+      planType: 'trial' as const,
+      dailyLimit: AI_COACH_LIMITS.trial,
       resolvedStudentId,
     };
   }
@@ -506,7 +600,7 @@ async function getAiCoachUsageCount(
 async function incrementAiCoachUsage(
   studentId: string,
   dateWat: string,
-  planType: 'addon' | 'elite',
+  planType: 'trial' | 'addon' | 'elite',
   dailyLimit: number,
   idToken?: string | null
 ): Promise<number> {
@@ -555,6 +649,8 @@ app.get('/api/ai/study-coach/quota', async (req, res) => {
     const aiCoachUnlocked = req.query.aiCoachUnlocked === 'true';
     const adminEmail = String(req.query.adminEmail || '');
     const adminBypass = req.query.adminBypass === 'true';
+    const trialExpiresAt = String(req.query.trialExpiresAt || '');
+    const isGuestTrial = req.query.isGuestTrial === 'true';
 
     const { dateWat, resetsAt } = getWatDateInfo();
     const policy = await resolveAiCoachEntitlement({
@@ -564,6 +660,8 @@ app.get('/api/ai/study-coach/quota', async (req, res) => {
       aiCoachUnlocked,
       adminEmail,
       adminBypass,
+      trialExpiresAt,
+      isGuestTrial,
     });
 
     if (!policy.hasAccess) {
@@ -635,6 +733,8 @@ const handleStudyCoachRequest = async (req: express.Request, res: express.Respon
       aiCoachUnlocked,
       adminEmail,
       adminBypass,
+      trialExpiresAt,
+      isGuestTrial,
     } = req.body || {};
 
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
@@ -658,6 +758,8 @@ const handleStudyCoachRequest = async (req: express.Request, res: express.Respon
       aiCoachUnlocked: Boolean(aiCoachUnlocked),
       adminEmail,
       adminBypass: Boolean(adminBypass),
+      trialExpiresAt: trialExpiresAt ? String(trialExpiresAt) : undefined,
+      isGuestTrial: Boolean(isGuestTrial),
     });
     const effectiveStudentId = policy.resolvedStudentId || rawStudentId;
 
@@ -700,7 +802,9 @@ const handleStudyCoachRequest = async (req: express.Request, res: express.Respon
       if (usage.count >= policy.dailyLimit) {
         return res.status(429).json({
           error:
-            policy.planType === 'addon'
+            policy.planType === 'trial'
+              ? `You've used all ${policy.dailyLimit} free trial SC AI prompts for today. Resets at midnight WAT, or unlock 15/day (₦10,000 Add-on) or 35/day (Elite Plan).`
+              : policy.planType === 'addon'
               ? `Daily SC AI Coach limit reached (${policy.dailyLimit}/${policy.dailyLimit} used today). Your quota resets at midnight WAT, or upgrade to Elite for 35 questions/day.`
               : `Daily SC AI Coach limit reached (${policy.dailyLimit}/${policy.dailyLimit} used today). Your quota resets at midnight WAT.`,
           quota: {
@@ -760,7 +864,7 @@ Strict Pedagogical Guidelines:
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents,
       config: {
         systemInstruction,
@@ -790,7 +894,7 @@ Strict Pedagogical Guidelines:
     const updatedCount = await incrementAiCoachUsage(
       effectiveStudentId,
       dateWat,
-      policy.planType === 'elite' ? 'elite' : 'addon',
+      policy.planType === 'elite' ? 'elite' : policy.planType === 'trial' ? 'trial' : 'addon',
       policy.dailyLimit,
       coachIdToken
     );
@@ -839,7 +943,7 @@ Return structured JSON only.`;
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents: {
         parts: [
           {
@@ -930,7 +1034,7 @@ Please provide:
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents: promptText,
       config: {
         systemInstruction,
@@ -987,7 +1091,7 @@ Instructions:
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents: promptText,
       config: {
         systemInstruction,
@@ -1046,7 +1150,7 @@ Return valid JSON only formatted as an array of objects with the following schem
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents: promptText,
       config: {
         systemInstruction,
@@ -1169,7 +1273,7 @@ STRICT EXAM REQUIREMENTS:
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents: promptText,
       config: {
         systemInstruction,
@@ -1403,7 +1507,7 @@ STRICT BOARD SPECIFICATIONS:
 
     const response = await generateGeminiWithResilience({
       primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      fallbackModel: 'gemini-3.5-flash-lite',
       contents: promptText,
       config: {
         systemInstruction,

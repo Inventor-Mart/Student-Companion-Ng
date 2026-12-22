@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { useApp } from '../../../context/AppContext';
 import { fetchLivePaystackConfig } from '../../../utils/paystackConfig';
+import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../../common/ReceiptEmailField';
 import { playSound } from '../../../utils/audioSynthesis';
 import { useBackHandler } from '../../../lib/backNavigation';
 import {
@@ -40,6 +46,7 @@ export const BecePassUnlockModal: React.FC<BecePassUnlockModalProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'paystack'>('wallet');
   const [isProcessing, setIsProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
 
   if (!isOpen) return null;
 
@@ -65,11 +72,15 @@ export const BecePassUnlockModal: React.FC<BecePassUnlockModalProps> = ({
         return;
       }
 
-      const payerEmail = currentUserProfile?.email || '';
-      if (!payerEmail || !payerEmail.includes('@')) {
+      const profileEmail = (currentUserProfile?.email || '').trim();
+      const payerEmail = profileEmail || guestReceiptEmail.trim();
+      if (!isValidReceiptEmail(payerEmail)) {
         setIsProcessing(false);
-        setCheckoutError('A verified account email is required to initiate Live Paystack payment.');
+        setCheckoutError('Please enter a valid receipt email address below for Paystack checkout.');
         return;
+      }
+      if (!profileEmail) {
+        saveGuestReceiptEmail(payerEmail);
       }
 
       const txRef = `BECE_PASS_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -330,6 +341,17 @@ export const BecePassUnlockModal: React.FC<BecePassUnlockModalProps> = ({
             </button>
           </div>
         </div>
+
+        {paymentMethod === 'paystack' && !currentUserProfile?.email && (
+          <ReceiptEmailField
+            id="bece-pass-receipt-email"
+            value={guestReceiptEmail}
+            onChange={(val) => {
+              setGuestReceiptEmail(val);
+              if (checkoutError) setCheckoutError(null);
+            }}
+          />
+        )}
 
         {checkoutError && (
           <div className="p-3 rounded-xl bg-red-950/80 border border-red-500/50 text-red-200 text-xs font-medium">

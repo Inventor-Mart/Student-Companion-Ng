@@ -4,6 +4,12 @@ import { StudentSubscriptionPlan } from '../../types';
 import { getStudentTierPricing, isReferralPromoActive } from '../../utils/referralPromoPolicy';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../utils/paystackConfig';
 import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../common/ReceiptEmailField';
+import {
   X,
   Check,
   Sparkles,
@@ -51,6 +57,7 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
   const [paymentMethod, setPaymentMethod] = useState<'paystack' | 'wallet'>('paystack');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
 
   useEffect(() => {
     if (isOpen) {
@@ -179,11 +186,15 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
     }
     const activeKey = paystackCfg.publicKey;
 
-    const payerEmail = currentUserProfile?.email || '';
-    if (!payerEmail || !payerEmail.includes('@')) {
-      setErrorMessage('A valid signed-in user email is required for Live Paystack checkout.');
+    const profileEmail = (currentUserProfile?.email || '').trim();
+    const payerEmail = profileEmail || guestReceiptEmail.trim();
+    if (!isValidReceiptEmail(payerEmail)) {
+      setErrorMessage('Please enter a valid receipt email address below to continue with Paystack checkout.');
       setIsProcessing(false);
       return;
+    }
+    if (!profileEmail) {
+      saveGuestReceiptEmail(payerEmail);
     }
     const txRef = `SUB_${selectedPlan.toUpperCase()}_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
 
@@ -311,11 +322,15 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
     }
     const activeKey = paystackCfg.publicKey;
 
-    const payerEmail = currentUserProfile?.email || '';
-    if (!payerEmail || !payerEmail.includes('@')) {
-      setErrorMessage('A valid signed-in user email is required for Live Paystack checkout.');
+    const profileEmail = (currentUserProfile?.email || '').trim();
+    const payerEmail = profileEmail || guestReceiptEmail.trim();
+    if (!isValidReceiptEmail(payerEmail)) {
+      setErrorMessage('Please enter a valid receipt email address below to continue with Paystack checkout.');
       setIsProcessing(false);
       return;
+    }
+    if (!profileEmail) {
+      saveGuestReceiptEmail(payerEmail);
     }
     const txRef = `ADDON_${addon.toUpperCase()}_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
     const purposeMap: Record<string, string> = {
@@ -812,6 +827,17 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
                 </div>
               </div>
 
+              {paymentMethod === 'paystack' && !currentUserProfile?.email && (
+                <ReceiptEmailField
+                  id="sub-modal-receipt-email"
+                  value={guestReceiptEmail}
+                  onChange={(val) => {
+                    setGuestReceiptEmail(val);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
+                />
+              )}
+
               {/* Error Alert */}
               {errorMessage && (
                 <div className="p-3 bg-rose-950/80 border border-rose-800 rounded-xl text-xs text-rose-300 flex items-center gap-2">
@@ -849,11 +875,29 @@ export const StudentSubscriptionModal: React.FC<StudentSubscriptionModalProps> =
         {/* TAB 2: MODULAR ADD-ONS */}
         {activeTab === 'addons' && !successReceipt && (
           <div className="space-y-4">
-            <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-              <span className="text-xs font-bold text-white block">Modular Feature Unlocks</span>
-              <p className="text-[11px] text-slate-400">
-                Unlock specific advanced learning modules on lower tiers without upgrading your whole term plan.
-              </p>
+            <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2.5">
+              <div>
+                <span className="text-xs font-bold text-white block">Modular Feature Unlocks</span>
+                <p className="text-[11px] text-slate-400">
+                  Unlock specific advanced learning modules on lower tiers without upgrading your whole term plan.
+                </p>
+              </div>
+              {paymentMethod === 'paystack' && !currentUserProfile?.email && (
+                <ReceiptEmailField
+                  id="addon-modal-receipt-email"
+                  value={guestReceiptEmail}
+                  onChange={(val) => {
+                    setGuestReceiptEmail(val);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
+                />
+              )}
+              {errorMessage && (
+                <div className="p-2.5 bg-rose-950/80 border border-rose-800 rounded-xl text-xs text-rose-300 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

@@ -10,6 +10,12 @@ import { NairaText } from '../../../utils/currency';
 import { playSound } from '../../../utils/audioSynthesis';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../../utils/paystackConfig';
 import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../../common/ReceiptEmailField';
+import {
   Lock,
   Sparkles,
   CheckCircle2,
@@ -54,6 +60,7 @@ export const ExamPrepUnlockModal: React.FC<ExamPrepUnlockModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedMethod, setSelectedMethod] = useState<'wallet' | 'paystack'>('paystack');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
 
   // Sync initial props when opened
   useEffect(() => {
@@ -100,11 +107,15 @@ export const ExamPrepUnlockModal: React.FC<ExamPrepUnlockModalProps> = ({
         }
         const activeKey = paystackCfg.publicKey;
 
-        const payerEmail = currentUserProfile?.email || '';
-        if (!payerEmail || !payerEmail.includes('@')) {
+        const profileEmail = (currentUserProfile?.email || '').trim();
+        const payerEmail = profileEmail || guestReceiptEmail.trim();
+        if (!isValidReceiptEmail(payerEmail)) {
           setIsProcessing(false);
-          setCheckoutError('A signed-in account with a valid email is required for Live Paystack payment.');
+          setCheckoutError('Please enter a valid receipt email address below for Paystack checkout.');
           return;
+        }
+        if (!profileEmail) {
+          saveGuestReceiptEmail(payerEmail);
         }
 
         const txRef = `PSTK_EXAM_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -469,6 +480,17 @@ export const ExamPrepUnlockModal: React.FC<ExamPrepUnlockModalProps> = ({
               </span>
             </button>
           </div>
+
+          {selectedMethod === 'paystack' && !currentUserProfile?.email && (
+            <ReceiptEmailField
+              id="exam-prep-receipt-email"
+              value={guestReceiptEmail}
+              onChange={(val) => {
+                setGuestReceiptEmail(val);
+                if (checkoutError) setCheckoutError(null);
+              }}
+            />
+          )}
 
           {checkoutError && (
             <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-700 text-xs text-rose-200 flex items-center gap-2">

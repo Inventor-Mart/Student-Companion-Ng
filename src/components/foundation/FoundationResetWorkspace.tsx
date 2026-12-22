@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import confetti from 'canvas-confetti';
 import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../common/ReceiptEmailField';
+import {
   ArrowLeft,
   ArrowRight,
   Award,
@@ -172,6 +178,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
   });
   const [pilotTimeSlot, setPilotTimeSlot] = useState<string>('4:00 PM');
   const [paymentMethod, setPaymentMethod] = useState<'escrow_wallet' | 'paystack_live'>('escrow_wallet');
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
   const [parentPinInput, setParentPinInput] = useState<string>('');
   const [bookingBusy, setBookingBusy] = useState<boolean>(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
@@ -553,11 +560,15 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
       return;
     }
 
-    const payerEmail = currentUserProfile?.email || '';
-    if (!payerEmail.includes('@')) {
+    const profileEmail = (currentUserProfile?.email || '').trim();
+    const payerEmail = profileEmail || guestReceiptEmail.trim();
+    if (!isValidReceiptEmail(payerEmail)) {
       playSound.buzz();
-      setBookingError('A valid email address on your account is required for Paystack checkout.');
+      setBookingError('Please enter a valid receipt email address below for Paystack checkout.');
       return;
+    }
+    if (!profileEmail) {
+      saveGuestReceiptEmail(payerEmail);
     }
 
     setBookingBusy(true);
@@ -2017,6 +2028,16 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                         onChange={(e) => setParentPinInput(e.target.value)}
                         placeholder="Enter 4-digit Parent Wallet PIN"
                         className="w-full rounded-xl border border-white/15 bg-[#081020] px-3 py-2 text-xs font-bold text-white"
+                      />
+                    )}
+                    {paymentMethod === 'paystack_live' && !currentUserProfile?.email && (
+                      <ReceiptEmailField
+                        id="foundation-receipt-email"
+                        value={guestReceiptEmail}
+                        onChange={(val) => {
+                          setGuestReceiptEmail(val);
+                          if (bookingError) setBookingError(null);
+                        }}
                       />
                     )}
                   </div>

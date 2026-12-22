@@ -2,6 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Tutor, BookingType } from '../../types';
 import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../common/ReceiptEmailField';
+import {
   Search,
   ShieldCheck,
   Star,
@@ -141,6 +147,7 @@ export const TutorDiscovery: React.FC = () => {
   const [selectedSlotId, setSelectedSlotId] = useState<string>(BOOKING_SLOT_OPTIONS[0].id);
   const [topicFocus, setTopicFocus] = useState<string>('WAEC & JAMB Problem Solving Drill');
   const [bookingPaymentMethod, setBookingPaymentMethod] = useState<'paystack' | 'wallet'>('paystack');
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
   const [parentPinInput, setParentPinInput] = useState<string>('');
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingStatusNote, setBookingStatusNote] = useState<string | null>(null);
@@ -401,12 +408,16 @@ export const TutorDiscovery: React.FC = () => {
     }
     const activeKey = paystackCfg.publicKey;
 
-    const payerEmail = currentUserProfile?.email || '';
-    if (!payerEmail || !payerEmail.includes('@')) {
+    const profileEmail = (currentUserProfile?.email || '').trim();
+    const payerEmail = profileEmail || guestReceiptEmail.trim();
+    if (!isValidReceiptEmail(payerEmail)) {
       playSound.buzz();
-      setBookingError('A valid signed-in user email is required for Live Paystack verification.');
+      setBookingError('Please enter a valid receipt email address below for Paystack checkout.');
       setIsProcessingBooking(false);
       return;
+    }
+    if (!profileEmail) {
+      saveGuestReceiptEmail(payerEmail);
     }
 
     const txRef = `PSTK_TUTOR_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -1231,6 +1242,17 @@ export const TutorDiscovery: React.FC = () => {
                     <div className="p-2.5 rounded-xl bg-sky-950/70 border border-sky-700/70 text-sky-200 text-[11px] font-medium">
                       {bookingStatusNote}
                     </div>
+                  )}
+
+                  {bookingPaymentMethod === 'paystack' && !currentUserProfile?.email && (
+                    <ReceiptEmailField
+                      id="tutor-discovery-receipt-email"
+                      value={guestReceiptEmail}
+                      onChange={(val) => {
+                        setGuestReceiptEmail(val);
+                        if (bookingError) setBookingError(null);
+                      }}
+                    />
                   )}
 
                   {bookingError && (

@@ -99,7 +99,7 @@ export interface VerifiedWalletLedgerEntry {
 export interface AiCoachQuotaEntry {
   count: number;
   lastPromptAtMs: number;
-  planType: 'addon' | 'elite' | 'admin_bypass';
+  planType: 'trial' | 'addon' | 'elite' | 'admin_bypass';
   dateWat: string;
   studentId: string;
 }

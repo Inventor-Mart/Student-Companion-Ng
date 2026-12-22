@@ -1603,7 +1603,7 @@ export interface SecurityStatusSnapshot {
 export interface AICoachQuotaStatus {
   hasAccess: boolean;
   isAdminBypass: boolean;
-  planType: 'locked' | 'addon' | 'elite' | 'admin_bypass';
+  planType: 'locked' | 'trial' | 'addon' | 'elite' | 'admin_bypass';
   usedToday: number;
   dailyLimit: number;
   remainingToday: number;

@@ -135,12 +135,15 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
     isSuperAdmin,
     adminAiCoachUnlockOverride,
     setAdminAiCoachUnlockOverride,
-    effectiveAiCoachBypass
+    effectiveAiCoachBypass,
+    trialStatus
   } = useApp();
 
   const coachAccess = checkStudentFeatureAccess('ai_coach');
   const studentPlan = student.subscriptionPlan || (student.isSubscribed ? 'basic' : 'free');
   const aiCoachUnlocked = Boolean(student.addOns?.aiCoachUnlocked);
+  const effectiveTrialExpiresAt = student.trialExpiresAt || (trialStatus?.isTrialActive ? trialStatus.expiresAtIso || undefined : undefined);
+  const isGuestTrialActive = Boolean(trialStatus?.isTrialActive && (student.isGuestTrial || studentPlan === 'free'));
 
   const isSS3 = student.classLevel === 'SS 3';
   const isJSS3 = student.classLevel === 'JSS 3';
@@ -181,7 +184,9 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
         studentPlan,
         aiCoachUnlocked: String(aiCoachUnlocked),
         adminEmail: isSuperAdmin ? (currentUserProfile?.email || '') : '',
-        adminBypass: String(effectiveAiCoachBypass)
+        adminBypass: String(effectiveAiCoachBypass),
+        trialExpiresAt: effectiveTrialExpiresAt || '',
+        isGuestTrial: String(isGuestTrialActive)
       });
       const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch(`/api/ai/study-coach/quota?${qs.toString()}`, {
@@ -200,7 +205,7 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
     } catch {
       // Leave prior state intact when offline
     }
-  }, [student.id, currentUserProfile?.id, currentUserProfile?.email, studentPlan, aiCoachUnlocked, isSuperAdmin, effectiveAiCoachBypass]);
+  }, [student.id, currentUserProfile?.id, currentUserProfile?.email, studentPlan, aiCoachUnlocked, isSuperAdmin, effectiveAiCoachBypass, effectiveTrialExpiresAt, isGuestTrialActive]);
 
   useEffect(() => {
     void refreshQuota();
@@ -243,7 +248,9 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
 
     if (isDailyLimitReached) {
       setErrorMessage(
-        quota?.planType === 'addon'
+        quota?.planType === 'trial'
+          ? `You've used all ${quota.dailyLimit} free trial prompts for today. Resets at midnight WAT, or unlock 15/day (₦10,000 Add-on) or 35/day (Elite Plan).`
+          : quota?.planType === 'addon'
           ? `Daily limit reached (${quota.dailyLimit}/${quota.dailyLimit} prompts used today). Resets at midnight WAT, or upgrade to Elite for 35/day.`
           : `Daily limit reached (${quota?.dailyLimit || 35} prompts used today). Your allowance resets at midnight WAT.`
       );
@@ -261,7 +268,7 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
     setErrorMessage(null);
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? window.setTimeout(() => controller.abort(), 75000) : null;
+    const timeoutId = controller ? window.setTimeout(() => controller.abort(), 45000) : null;
 
     try {
       const authHeaders = await getFirebaseAuthHeaders();
@@ -288,17 +295,24 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
           aiCoachUnlocked,
           adminEmail: isSuperAdmin ? (currentUserProfile?.email || '') : '',
           adminBypass: effectiveAiCoachBypass,
+          trialExpiresAt: effectiveTrialExpiresAt,
+          isGuestTrial: isGuestTrialActive,
           history: conversationHistory
         })
       });
 
-      const payload = await res.json().catch(() => ({}));
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      const payload = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
       if (payload?.quota) {
         setQuota(payload.quota);
       }
 
       if (!res.ok) {
-        throw new Error(payload.error || `Server responded with status ${res.status}`);
+        const fallbackError =
+          res.status === 403
+            ? 'Your SC AI session could not be verified right now. Please refresh the page or sign in again to continue.'
+            : `Study Coach returned an error (${res.status}). Please tap Retry.`;
+        throw new Error(payload.error || fallbackError);
       }
 
       const reply = payload.text || payload.response || 'No response generated.';
@@ -460,7 +474,8 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
               >
                 <Clock className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  {quota.remainingToday} / {quota.dailyLimit} Left Today · Resets Midnight WAT
+                  {quota.remainingToday} / {quota.dailyLimit}{' '}
+                  {quota.planType === 'trial' ? 'Free Trial Left Today' : 'Left Today'} · Resets Midnight WAT
                 </span>
               </div>
             ) : null}
@@ -647,13 +662,13 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
           </span>
 
           <div className="flex items-center gap-2">
-            {isDailyLimitReached && quota?.planType === 'addon' && (
+            {isDailyLimitReached && (quota?.planType === 'addon' || quota?.planType === 'trial') && (
               <button
                 type="button"
                 onClick={() => openStudentSubscriptionModal('elite')}
                 className="px-3 py-2 rounded-xl bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-300 text-xs font-bold whitespace-nowrap cursor-pointer"
               >
-                Upgrade Elite (35/day)
+                {quota?.planType === 'trial' ? 'Unlock 15–35 / day' : 'Upgrade Elite (35/day)'}
               </button>
             )}
 
@@ -705,12 +720,12 @@ export const AiStudyCoach: React.FC<AiStudyCoachProps> = ({
       {responseMarkdown && (
         <div className="bg-[#14203D] border-2 border-[#84CC16]/60 rounded-3xl p-5 space-y-3.5 shadow-2xl">
           <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#84CC16] animate-pulse shadow-[0_0_8px_#84CC16]" />
-              <span className="text-xs font-black text-white">
-                Step-by-Step Solution & Working
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-black text-white">
+                Step-by-Step Solution &amp; Working
               </span>
-              <span className="text-[10px] bg-[#101C34] text-[#84CC16] px-2 py-0.5 rounded-full font-mono font-bold border border-[#84CC16]/40">
+              <span aria-hidden="true" className="text-slate-500">·</span>
+              <span className="text-[#84CC16] font-mono font-bold">
                 {subject} · {examType}
               </span>
             </div>

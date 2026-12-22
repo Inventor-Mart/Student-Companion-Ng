@@ -165,18 +165,14 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
       const method = String(
         effectiveInit?.method || (effectiveInput instanceof Request ? effectiveInput.method : 'GET')
       ).toUpperCase();
-      const isIdempotentAiCoachPost =
-        method === 'POST' &&
-        (rawUrl.startsWith('/api/gemini/study-tutor') || rawUrl.startsWith('/api/ai/study-coach'));
       const canRetryTransient =
         (typeof navigator === 'undefined' || navigator.onLine !== false) &&
         (isRelativeApi || isRemoteConfiguredApi) &&
         !rawUrl.includes('prewarm=1') &&
-        (method === 'GET' || method === 'HEAD' || isIdempotentAiCoachPost);
-      const retryDelaysMs =
-        shouldRouteApiToRemoteOrigin || isIdempotentAiCoachPost
-          ? [2500, 4500, 6500, 8500, 10000]
-          : [2000, 3500, 5500, 7500];
+        (method === 'GET' || method === 'HEAD');
+      const retryDelaysMs = shouldRouteApiToRemoteOrigin
+        ? [2000, 3500, 5500]
+        : [1500, 3000];
       const healthUrl = shouldRouteApiToRemoteOrigin
         ? `${REMOTE_API_ORIGIN}/api/health?wake=1`
         : '/api/health?wake=1';

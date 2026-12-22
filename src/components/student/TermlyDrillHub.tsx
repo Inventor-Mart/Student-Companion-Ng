@@ -30,6 +30,12 @@ import {
 } from 'lucide-react';
 import { PausedBadge } from '../common/AppUpdateGate';
 import { fetchLivePaystackConfig } from '../../utils/paystackConfig';
+import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../common/ReceiptEmailField';
 
 interface TermlyDrillHubProps {
   onStartExam: (exam: CBTExam) => void;
@@ -146,6 +152,7 @@ export const TermlyDrillHub: React.FC<TermlyDrillHubProps> = ({ onStartExam, onO
   // Fresh Paper Modal
   const [isFreshModalOpen, setIsFreshModalOpen] = useState<boolean>(false);
   const [freshPayMethod, setFreshPayMethod] = useState<'wallet' | 'paystack'>('wallet');
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
@@ -407,7 +414,16 @@ export const TermlyDrillHub: React.FC<TermlyDrillHubProps> = ({ onStartExam, onO
     const activeKey = paystackCfg.publicKey;
 
     const txRef = `PSTK_DRILL_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
-    const payerEmail = currentUserProfile?.email || currentUser?.email || 'student@studentcompanion.ng';
+    const profileEmail = (currentUserProfile?.email || currentUser?.email || '').trim();
+    const payerEmail = profileEmail || guestReceiptEmail.trim();
+    if (!isValidReceiptEmail(payerEmail)) {
+      setPaymentError('Please enter a valid receipt email address below for Paystack checkout.');
+      setIsProcessingPayment(false);
+      return;
+    }
+    if (!profileEmail) {
+      saveGuestReceiptEmail(payerEmail);
+    }
 
     const handler = (window as any).PaystackPop.setup({
       key: activeKey,
@@ -907,6 +923,17 @@ export const TermlyDrillHub: React.FC<TermlyDrillHubProps> = ({ onStartExam, onO
                 </button>
               </div>
             </div>
+
+            {freshPayMethod === 'paystack' && !(currentUserProfile?.email || currentUser?.email) && (
+              <ReceiptEmailField
+                id="termly-drill-receipt-email"
+                value={guestReceiptEmail}
+                onChange={(val) => {
+                  setGuestReceiptEmail(val);
+                  if (paymentError) setPaymentError(null);
+                }}
+              />
+            )}
 
             {paymentError && (
               <div className="bg-rose-950/40 border border-rose-800/60 rounded-xl p-3 text-xs text-rose-300 flex items-start gap-2">

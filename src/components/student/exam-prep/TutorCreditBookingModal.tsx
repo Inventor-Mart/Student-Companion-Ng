@@ -3,6 +3,12 @@ import { useApp } from '../../../context/AppContext';
 import { Tutor, BookingType } from '../../../types';
 import { NairaText } from '../../../utils/currency';
 import { fetchLivePaystackConfig, prewarmLivePaystackConfig } from '../../../utils/paystackConfig';
+import {
+  ReceiptEmailField,
+  getSavedGuestReceiptEmail,
+  saveGuestReceiptEmail,
+  isValidReceiptEmail
+} from '../../common/ReceiptEmailField';
 import { PersonaAvatar } from '../../common/PersonaAvatar';
 import {
   X,
@@ -63,6 +69,7 @@ export const TutorCreditBookingModal: React.FC<TutorCreditBookingModalProps> = (
   const [bookingType, setBookingType] = useState<BookingType>('online');
   const [selectedSlotId, setSelectedSlotId] = useState<string>(CREDIT_SLOT_OPTIONS[0].id);
   const [paymentMethod, setPaymentMethod] = useState<'paystack' | 'wallet'>('paystack');
+  const [guestReceiptEmail, setGuestReceiptEmail] = useState<string>(() => getSavedGuestReceiptEmail());
   const [parentPinInput, setParentPinInput] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -198,11 +205,15 @@ export const TutorCreditBookingModal: React.FC<TutorCreditBookingModalProps> = (
       }
       const activeKey = paystackCfg.publicKey;
 
-      const payerEmail = currentUserProfile?.email || '';
-      if (!payerEmail || !payerEmail.includes('@')) {
-        setErrorMsg('A valid signed-in user email is required for Live Paystack checkout.');
+      const profileEmail = (currentUserProfile?.email || '').trim();
+      const payerEmail = profileEmail || guestReceiptEmail.trim();
+      if (!isValidReceiptEmail(payerEmail)) {
+        setErrorMsg('Please enter a valid receipt email address below for Paystack checkout.');
         setIsSubmitting(false);
         return;
+      }
+      if (!profileEmail) {
+        saveGuestReceiptEmail(payerEmail);
       }
 
       const txRef = `PSTK_TCR_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -501,6 +512,17 @@ export const TutorCreditBookingModal: React.FC<TutorCreditBookingModalProps> = (
                 className="w-full py-1.5 px-3 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white font-mono tracking-widest focus:outline-none"
               />
             </div>
+
+            {paymentMethod === 'paystack' && !currentUserProfile?.email && (
+              <ReceiptEmailField
+                id="tutor-credit-receipt-email"
+                value={guestReceiptEmail}
+                onChange={(val) => {
+                  setGuestReceiptEmail(val);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+              />
+            )}
 
             {errorMsg && (
               <div className="p-2.5 rounded-xl bg-rose-950/80 border border-rose-700 text-rose-200 text-xs">

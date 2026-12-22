@@ -1479,7 +1479,7 @@
         },
         "planType": {
           "type": "string",
-          "enum": ["addon", "elite", "admin_bypass"],
+          "enum": ["trial", "addon", "elite", "admin_bypass"],
           "description": "Entitlement tier governing daily quota"
         },
         "count": {

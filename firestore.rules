@@ -1059,7 +1059,7 @@ service cloud.firestore {
              data.id is string && isValidId(data.id) &&
              data.studentId is string && isValidId(data.studentId) &&
              data.dateWat is string && data.dateWat.size() == 10 && data.dateWat.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
-             data.planType in ['addon', 'elite', 'admin_bypass'] &&
+             data.planType in ['trial', 'addon', 'elite', 'admin_bypass'] &&
              data.count is number && data.count >= 0 && data.count <= 9999 &&
              data.dailyLimit is number && data.dailyLimit >= 1 && data.dailyLimit <= 9999 &&
              (!('lastPromptAt' in data) || data.lastPromptAt == null || (data.lastPromptAt is string && data.lastPromptAt.size() <= 50)) &&
