@@ -42,6 +42,8 @@ import { TutorSecurityVerificationModal } from '../auth/VerificationModals';
 import { NairaText, NairaSign, formatNaira } from '../../utils/currency';
 import { FoundationLevel, FoundationSubject, NigerianHighestEducation, TimetableSlot } from '../../types';
 import { FOUNDATION_SKILL_CARDS } from '../../data/foundationResetData';
+import { FoundationCurriculumStudio } from '../foundation/FoundationCurriculumStudio';
+import { resolveFoundationLessonAccess } from '../../data/foundationCurriculum';
 import { playSound, toggleSoundMuted, getSoundMuted } from '../../utils/audioSynthesis';
 import { EditablePersonaAvatar } from '../common/EditablePersonaAvatar';
 import { SubjectMultiSelector } from '../common/SubjectMultiSelector';
@@ -1979,6 +1981,21 @@ export const TutorPortal: React.FC = () => {
                   </form>
                 </motion.div>
               </div>
+
+              {/* Full 48-Lesson Foundation Reset Curriculum (Unlocked on Confirmed Booking) */}
+              <motion.div variants={tileVariants}>
+                <FoundationCurriculumStudio
+                  defaultBand="upper_primary"
+                  defaultTrack="maths"
+                  accessTier={resolveFoundationLessonAccess({
+                    role: currentUserProfile?.role,
+                    userId: currentUserProfile?.id,
+                    tutorBookings
+                  })}
+                  isTutorRole={true}
+                  soundMuted={isMuted}
+                />
+              </motion.div>
 
               {/* Ready Skill Cards & 3-Step Teaching Guides */}
               <motion.div

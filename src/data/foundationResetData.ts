@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import { calculateDynamicBookingSplit, type ZoneTier } from '../utils/zonePricing';
 
-export type FoundationBand = 'primary' | 'jss' | 'ss1';
+export type FoundationBand = 'primary' | 'upper_primary' | 'jss' | 'ss1';
 
 export interface FoundationDiagnosticQuestion {
   id: string;
@@ -68,6 +68,7 @@ export function classLevelToFoundationBand(classLevel?: string): FoundationBand 
   const c = String(classLevel || '').trim();
   if (c === 'SS 1') return 'ss1';
   if (c.startsWith('JSS')) return 'jss';
+  if (c === 'Primary 4' || c === 'Primary 5' || c === 'Primary 6') return 'upper_primary';
   return 'primary';
 }
 
@@ -851,7 +852,11 @@ export function getDiagnosticQuestionsForSelection(
   band: FoundationBand,
   selectedTrack: FoundationTrackSelection
 ): FoundationDiagnosticQuestion[] {
-  const byBand = FOUNDATION_DIAGNOSTIC_QUESTIONS.filter((q) => q.band === band);
+  const direct = FOUNDATION_DIAGNOSTIC_QUESTIONS.filter((q) => q.band === band);
+  const byBand =
+    direct.length > 0
+      ? direct
+      : FOUNDATION_DIAGNOSTIC_QUESTIONS.filter((q) => q.band === (band === 'upper_primary' ? 'primary' : 'jss'));
   if (selectedTrack === 'both') {
     const readQs = byBand.filter((q) => q.track === 'reading').slice(0, 3);
     const mathQs = byBand.filter((q) => q.track === 'maths').slice(0, 3);

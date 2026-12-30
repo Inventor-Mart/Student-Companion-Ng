@@ -1728,7 +1728,7 @@ export interface FoundationResetPlan {
   parentId?: string;
   learnerName: string;
   schoolClass: string; // Primary 1-6, JSS 1-3, SS 1
-  band: 'primary' | 'jss' | 'ss1';
+  band: 'primary' | 'upper_primary' | 'jss' | 'ss1';
   selectedTrack: FoundationTrackSelection;
   diagnosticMode: FoundationDiagnosticMode;
   readingLevel?: FoundationLevel;

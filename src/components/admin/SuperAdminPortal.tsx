@@ -19,6 +19,7 @@ import { PersonaAvatar } from '../common/PersonaAvatar';
 import { SubjectMultiSelector } from '../common/SubjectMultiSelector';
 import { RegistrationGateCard } from './RegistrationGateCard';
 import { WeeklyTournamentPrizeManager } from './WeeklyTournamentPrizeManager';
+import { FoundationCurriculumStudio } from '../foundation/FoundationCurriculumStudio';
 import {
   NIGERIAN_HIGHER_EDUCATION_OPTIONS,
   REPAIRED_TUTOR_PROFILE_VERSION,
@@ -154,7 +155,7 @@ export const SuperAdminPortal: React.FC = () => {
     openContactFeedbackModal
   } = useApp();
 
-  const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards' | 'foundation_reset_curation' | 'feedback_inbox' | 'whatsapp_leads'>(() => {
+  const [portalView, setPortalView] = useState<'directory' | 'school_admin' | 'forum_moderation' | 'ota_competitions' | 'lesson_notes' | 'class_directory' | 'past_questions' | 'security_trust' | 'aspirant_rewards' | 'foundation_reset_curation' | 'foundation_reset_curriculum' | 'feedback_inbox' | 'whatsapp_leads'>(() => {
     const returnTarget = peekGoogleAuthReturnTarget();
     if (returnTarget === 'ota_app_updates') {
       clearGoogleAuthReturnTarget();
@@ -1969,6 +1970,52 @@ export const SuperAdminPortal: React.FC = () => {
     );
   }
 
+  if (portalView === 'foundation_reset_curriculum') {
+    return (
+      <div className="flex-1 w-full flex flex-col overflow-y-auto px-3 sm:px-6 py-4 space-y-4 touch-pan-y text-slate-100 pb-16">
+        <div className="bg-gradient-to-br from-[#0F1E36] via-[#0B1526] to-[#1A130D] px-4 py-4 rounded-2xl border-2 border-[#84E000]/45 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <BookOpen className="w-5 h-5 text-[#84E000]" />
+              <span className="font-black text-white text-sm sm:text-base">
+                Foundation Reset Lesson Notes (Super Admin Library)
+              </span>
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#84E000] text-slate-950">
+                48 Notes Unlocked
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 mt-1">
+              Full access to all Reading &amp; Basic Maths lesson notes, worked examples, coach scripts, practice drills, exit quizzes, and parent tips across Lower Primary (P1–3), Upper Primary (P4–6), JSS 1–3, and SS 1.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPortalView('foundation_reset_curation')}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-orange-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Target className="w-3.5 h-3.5 text-[#FF5B00]" />
+              <span>Catch-Up Coaches</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalView('directory')}
+              className="text-amber-400 hover:text-amber-300 font-bold text-xs flex items-center gap-1 cursor-pointer bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700"
+            >
+              &larr; Return to Directory
+            </button>
+          </div>
+        </div>
+
+        <FoundationCurriculumStudio
+          defaultBand="upper_primary"
+          defaultTrack="maths"
+          accessTier="admin"
+        />
+      </div>
+    );
+  }
+
   if (portalView === 'foundation_reset_curation') {
     const ALL_COACH_LEVELS: FoundationCoachCategory[] = ['nursery_primary', 'jss', 'ss'];
     const COACH_LEVEL_LABELS: Record<FoundationCoachCategory, string> = {
@@ -2128,7 +2175,18 @@ export const SuperAdminPortal: React.FC = () => {
               Only coaches toggled ON below appear on the Catch-Up Coaches page for parents and learners. Choose Reading &amp; Literacy, Basic Maths / Numeracy, or both, plus Nursery/Primary, JSS, SS, or All levels.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                playSound.tileTap();
+                setPortalView('foundation_reset_curriculum');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[#84E000]/20 hover:bg-[#84E000]/30 border border-[#84E000]/60 text-[#C7FB76] font-black text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#84E000]" />
+              <span>View All 48 Lesson Notes</span>
+            </button>
             <button
               type="button"
               onClick={() => void refreshPublicTutors()}
@@ -2666,6 +2724,21 @@ export const SuperAdminPortal: React.FC = () => {
               <span>Catch-Up Coaches</span>
               <span className="px-1.5 py-0.5 rounded-full bg-[#FF5B00] text-white text-[10px] font-black tabular-nums">
                 {allRegisteredUsers.filter(u => u.role === 'tutor' && u.tutorData?.foundationResetApproved).length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => {
+                playSound.tileTap();
+                setPortalView('foundation_reset_curriculum');
+              }}
+              className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#84E000]/20 hover:bg-[#84E000]/30 border border-[#84E000]/65 text-[#C7FB76] text-xs font-black transition-all cursor-pointer shadow-sm whitespace-nowrap"
+              title="Read, review, and print all 48 Foundation Reset full lesson notes across Lower Primary, Upper Primary, JSS 1-3, and SS 1"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#84E000]" />
+              <span>Reset Lesson Notes</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-[#84E000] text-slate-950 text-[10px] font-black tabular-nums">
+                48
               </span>
             </button>
 

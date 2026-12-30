@@ -9,6 +9,15 @@ import {
 } from '../common/ReceiptEmailField';
 import { launchWhatsAppTutorBooking } from '../../utils/whatsappBooking';
 import {
+  FoundationCurriculumStudio,
+  type FoundationCurriculumFocus
+} from './FoundationCurriculumStudio';
+import {
+  getCurriculumLessonsForBandAndTrack,
+  getRecommendedWeekForSkillCard,
+  resolveFoundationLessonAccess
+} from '../../data/foundationCurriculum';
+import {
   ArrowLeft,
   ArrowRight,
   Award,
@@ -110,6 +119,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
     isAuthenticated,
     isGuestSession,
     registeredTutors,
+    tutorBookings,
     refreshPublicTutors,
     parentWallet,
     createTutorBooking,
@@ -156,10 +166,8 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
   const [revealedDiagnosticId, setRevealedDiagnosticId] = useState<string | null>(null);
   const [diagnosticSavedBanner, setDiagnosticSavedBanner] = useState<string | null>(null);
 
-  // Skill Lesson Filter + Interactive Practice State
-  const [lessonTrackFilter, setLessonTrackFilter] = useState<'all' | FoundationSubject>('all');
-  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
-  const [practiceSelections, setPracticeSelections] = useState<Record<string, number>>({});
+  // 6-Week Curriculum Deep-Link Focus State
+  const [curriculumFocus, setCurriculumFocus] = useState<FoundationCurriculumFocus | null>(null);
 
   // Catch-Up Coaches Filter & Pilot Booking Drawer State
   const [mentorTrackFilter, setMentorTrackFilter] = useState<'all' | FoundationSubject>('all');
@@ -186,6 +194,15 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
   const [bookingConfirmedMsg, setBookingConfirmedMsg] = useState<string | null>(null);
 
   const band = useMemo(() => classLevelToFoundationBand(schoolClass), [schoolClass]);
+  const lessonAccessTier = useMemo(
+    () =>
+      resolveFoundationLessonAccess({
+        role: currentUserProfile?.role,
+        userId: currentUserProfile?.id,
+        tutorBookings
+      }),
+    [currentUserProfile?.role, currentUserProfile?.id, tutorBookings]
+  );
   const diagnosticQuestions = useMemo(
     () => getDiagnosticQuestionsForSelection(band, selectedTrack),
     [band, selectedTrack]
@@ -365,24 +382,19 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
     );
   }, [foundationCheckIns, activeFoundationPlan, currentUserProfile?.id]);
 
-  // Open a specific Skill Card from a Milestone
+  // Open the matching Week in the 6-Week Curriculum Studio from a Milestone
   const openSkillCard = (skillCardId: string) => {
     playSound.noteOpen();
-    setExpandedCardId(skillCardId);
-    const found = FOUNDATION_SKILL_CARDS.find((c) => c.id === skillCardId);
-    if (found) setLessonTrackFilter(found.track);
+    const rec = getRecommendedWeekForSkillCard(skillCardId);
+    const fallbackFound = FOUNDATION_SKILL_CARDS.find((c) => c.id === skillCardId);
+    setCurriculumFocus({
+      band: classLevelToFoundationBand(displayPlan.schoolClass),
+      track: rec?.track || fallbackFound?.track || 'reading',
+      week: rec?.week || 1,
+      nonce: Date.now()
+    });
     setSubTab('lessons');
   };
-
-  const filteredSkillCards: FoundationSkillCard[] = useMemo(() => {
-    return FOUNDATION_SKILL_CARDS.filter((c) => {
-      if (lessonTrackFilter !== 'all' && c.track !== lessonTrackFilter) return false;
-      if (lessonTrackFilter === 'all' && displayPlan.selectedTrack !== 'both') {
-        return c.track === displayPlan.selectedTrack;
-      }
-      return true;
-    });
-  }, [lessonTrackFilter, displayPlan.selectedTrack]);
 
   // Approved Catch-Up Coaches ONLY (strictly curated by Super Admin)
   const userZoneId = normalizeZoneId(
@@ -675,7 +687,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
               </span>
               <span className="inline-flex items-center gap-1 rounded-xl border border-[#84E000]/50 bg-[#84E000]/15 px-2.5 py-1 text-[11px] font-extrabold text-[#B8F950]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Primary • JSS 1–3 • SS 1
+                Lower Primary • Upper Primary • JSS 1–3 • SS 1
               </span>
               <span className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-extrabold text-cyan-200">
                 No Termly Access Fee
@@ -745,7 +757,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
               { id: 'overview', label: '1. Start & Track', icon: Compass },
               { id: 'diagnostic', label: '2. Quick Gap Check', icon: Target },
               { id: 'milestones', label: '3. Milestones & Wins', icon: Award },
-              { id: 'lessons', label: '4. Skill Cards & Guide', icon: BookOpen },
+              { id: 'lessons', label: '4. 6-Week Curriculum', icon: BookOpen },
               { id: 'mentors', label: '5. Catch-Up Coaches', icon: Users }
             ] as Array<{ id: FoundationViewTab; label: string; icon: React.ComponentType<any> }>
           ).map((tabItem, idx) => {
@@ -1019,8 +1031,16 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                 </motion.button>
 
                 <button
+                  onClick={() => switchSubTab('lessons', 3)}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-4 py-3 text-xs sm:text-sm font-black text-amber-200 transition cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  Explore 6-Week Curriculum
+                </button>
+
+                <button
                   onClick={() => switchSubTab('mentors', 4)}
-                  className="inline-flex items-center gap-2 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-4 py-3 text-xs sm:text-sm font-black text-cyan-200 transition cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-4 py-3 text-xs sm:text-sm font-black text-cyan-200 transition cursor-pointer"
                 >
                   <Users className="w-4 h-4" />
                   Browse Catch-Up Coaches
@@ -1266,6 +1286,13 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                     Retake Quick Check
                   </button>
                   <button
+                    onClick={() => switchSubTab('lessons', 3)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#84E000]/50 bg-[#84E000]/15 hover:bg-[#84E000]/25 px-3.5 py-1.5 text-xs font-black text-[#C7FB76] cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    Open 6-Week Curriculum
+                  </button>
+                  <button
                     onClick={() => switchSubTab('mentors', 4)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF5B00] to-amber-500 px-3.5 py-1.5 text-xs font-black text-white shadow cursor-pointer"
                   >
@@ -1296,6 +1323,13 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                           borderClass: 'border-white/10 bg-[#081020]/85'
                         };
 
+                  const msBand = classLevelToFoundationBand(displayPlan.schoolClass);
+                  const msRec = getRecommendedWeekForSkillCard(ms.skillCardId);
+                  const msLesson = getCurriculumLessonsForBandAndTrack(
+                    msBand,
+                    msRec?.track || ms.track
+                  ).find((l) => l.week === (msRec?.week || 1));
+
                   return (
                     <motion.div
                       key={ms.id}
@@ -1310,7 +1344,13 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
                             {statusMeta.label}
                           </span>
                           <span className="text-[11px] font-extrabold text-slate-300">
-                            {ms.track === 'reading' ? 'Reading & Literacy' : 'Basic Maths'} • {ms.weekRange}
+                            {ms.track === 'reading' ? 'Reading & Literacy' : 'Basic Maths'} · {ms.weekRange}
+                            {msLesson && (
+                              <>
+                                {' · '}
+                                <span className="text-amber-300">From {msLesson.originClass}</span>
+                              </>
+                            )}
                           </span>
                         </div>
                         <h4 className="text-sm sm:text-base font-black text-white">{ms.title}</h4>
@@ -1319,10 +1359,10 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
 
                       <button
                         onClick={() => openSkillCard(ms.skillCardId)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs font-black text-white transition whitespace-nowrap shrink-0 cursor-pointer"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs font-black text-white transition whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <BookOpen className="w-3.5 h-3.5 text-[#B8F950]" />
-                        Open Lesson Card
+                        Study This Week
                       </button>
                     </motion.div>
                   );
@@ -1411,7 +1451,7 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
         )}
 
         {/* ================================================================= */}
-        {/* SUB-TAB 4: GUIDED SKILL MINI-LESSONS & 3-STEP SESSION GUIDE       */}
+        {/* SUB-TAB 4: STRUCTURED 6-WEEK CURRICULUM & LESSON STUDIO           */}
         {/* ================================================================= */}
         {subTab === 'lessons' && (
           <motion.div
@@ -1419,184 +1459,17 @@ export const FoundationResetWorkspace: React.FC<FoundationResetWorkspaceProps> =
             initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="space-y-4"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0E1A33]/90 p-4">
-              <div>
-                <h3 className="text-base font-black text-white">
-                  Back-Step Skill Cards, Practice Prompts & 3-Step Guide
-                </h3>
-                <p className="text-xs text-slate-300">
-                  Organized by missed basic skill—not just weekly school notes—so learners and mentors can rebuild
-                  rules step by step.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                {(
-                  [
-                    { id: 'all', label: 'All Skills' },
-                    { id: 'reading', label: 'Reading & Literacy' },
-                    { id: 'maths', label: 'Basic Maths' }
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    onClick={() => {
-                      playSound.tilePop(1);
-                      setLessonTrackFilter(f.id);
-                    }}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-black transition cursor-pointer ${
-                      lessonTrackFilter === f.id
-                        ? 'bg-[#84E000] text-slate-950'
-                        : 'bg-[#081020] border border-white/10 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {filteredSkillCards.map((card) => {
-                const isOpen = expandedCardId === card.id;
-                const isReading = card.track === 'reading';
-                return (
-                  <div
-                    key={card.id}
-                    className={`rounded-2xl border transition overflow-hidden ${
-                      isOpen
-                        ? 'border-orange-400/60 bg-[#0E1A33] shadow-xl'
-                        : 'border-white/15 bg-[#0E1A33]/85 hover:border-white/30'
-                    }`}
-                  >
-                    <button
-                      onClick={() => {
-                        playSound.tileTap();
-                        setExpandedCardId(isOpen ? null : card.id);
-                      }}
-                      className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-4 text-left cursor-pointer"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`rounded-lg px-2 py-0.5 text-[11px] font-black ${
-                              isReading
-                                ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40'
-                                : 'bg-[#84E000]/20 text-[#C7FB76] border border-[#84E000]/40'
-                            }`}
-                          >
-                            {isReading ? 'Reading' : 'Basic Maths'} • {card.level}
-                          </span>
-                          <h4 className="text-sm sm:text-base font-black text-white">{card.title}</h4>
-                        </div>
-                        <p className="text-xs text-slate-300">{card.shortGoal}</p>
-                      </div>
-                      <span className="text-xs font-black text-amber-300 whitespace-nowrap shrink-0">
-                        {isOpen ? 'Hide Guide ▲' : 'Open Lesson & 3-Step Guide ▼'}
-                      </span>
-                    </button>
-
-                    {isOpen && (
-                      <div className="border-t border-white/10 p-4 sm:p-5 space-y-5 bg-[#081020]/70">
-                        {/* Simple Rule + Listen */}
-                        <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                              Simple Rule to Remember
-                            </span>
-                            <button
-                              onClick={() => speakText(card.listenScript)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-amber-400/20 border border-amber-400/40 px-2.5 py-1 text-[11px] font-black text-amber-200 cursor-pointer"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                              Listen
-                            </button>
-                          </div>
-                          <p className="text-sm text-white font-semibold leading-relaxed">{card.simpleRule}</p>
-                          <p className="text-xs text-cyan-200">
-                            <strong>Classwork link: </strong>
-                            {card.classworkLink}
-                          </p>
-                        </div>
-
-                        {/* Interactive Practice Prompts */}
-                        <div className="space-y-3">
-                          <h5 className="text-xs font-black uppercase tracking-wider text-[#B8F950]">
-                            Quick Practice Check ({card.practicePrompts.length} Try-It Questions)
-                          </h5>
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                            {card.practicePrompts.map((p) => {
-                              const picked = practiceSelections[p.id];
-                              const isPicked = picked !== undefined;
-                              return (
-                                <div
-                                  key={p.id}
-                                  className="rounded-2xl border border-white/10 bg-[#0E1A33] p-3.5 flex flex-col justify-between gap-3"
-                                >
-                                  <p className="text-xs font-bold text-white leading-snug">{p.question}</p>
-                                  <div className="space-y-1.5">
-                                    {p.options.map((opt, oi) => {
-                                      const right = oi === p.answerIndex;
-                                      const activePick = picked === oi;
-                                      let btnClass =
-                                        'border-white/10 bg-[#081020] text-slate-200 hover:border-orange-400/50';
-                                      if (isPicked) {
-                                        if (right) btnClass = 'border-[#84E000] bg-[#84E000]/20 text-white';
-                                        else if (activePick) btnClass = 'border-rose-400 bg-rose-500/20 text-rose-100';
-                                      }
-                                      return (
-                                        <button
-                                          key={oi}
-                                          onClick={() => {
-                                            setPracticeSelections((prev) => ({ ...prev, [p.id]: oi }));
-                                            if (right) playSound.correct();
-                                            else playSound.incorrect();
-                                          }}
-                                          className={`w-full rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition cursor-pointer ${btnClass}`}
-                                        >
-                                          {opt}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                  {isPicked && (
-                                    <p className="text-[11px] font-semibold text-amber-200 bg-amber-500/10 rounded-lg px-2.5 py-1.5">
-                                      Tip: {p.hint}
-                                    </p>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Simple 3-Step Session Guide */}
-                        <div className="rounded-2xl border border-cyan-400/30 bg-cyan-950/25 p-4 space-y-2.5">
-                          <h5 className="text-xs font-black uppercase tracking-wider text-cyan-300">
-                            3-Step Catch-Up Session Guide (For Learner & Mentor)
-                          </h5>
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                            <div className="rounded-xl bg-[#081020]/80 border border-white/10 p-3">
-                              <p className="font-black text-[#FF5B00] mb-1">(a) Check where they get stuck</p>
-                              <p className="text-slate-200 leading-relaxed">{card.threeStepGuide.stepACheck}</p>
-                            </div>
-                            <div className="rounded-xl bg-[#081020]/80 border border-white/10 p-3">
-                              <p className="font-black text-[#B8F950] mb-1">(b) Rebuild the missing rule</p>
-                              <p className="text-slate-200 leading-relaxed">{card.threeStepGuide.stepBRebuild}</p>
-                            </div>
-                            <div className="rounded-xl bg-[#081020]/80 border border-white/10 p-3">
-                              <p className="font-black text-cyan-300 mb-1">(c) Connect back to classwork</p>
-                              <p className="text-slate-200 leading-relaxed">{card.threeStepGuide.stepCConnect}</p>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <FoundationCurriculumStudio
+              defaultBand={classLevelToFoundationBand(displayPlan.schoolClass)}
+              defaultTrack={displayPlan.selectedTrack === 'maths' ? 'maths' : 'reading'}
+              initialFocus={curriculumFocus}
+              accessTier={lessonAccessTier}
+              isTutorRole={currentUserProfile?.role === 'tutor'}
+              isParentOrCoachView={launchPerspective === 'parent'}
+              soundMuted={soundMuted}
+              onBookCoach={() => switchSubTab('mentors', 4)}
+            />
           </motion.div>
         )}
 
